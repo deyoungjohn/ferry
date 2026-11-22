@@ -254,9 +254,15 @@ export async function startSolver(
     let total = 0;
     for (const n of counts.values()) total += n;
     // Warn level so it also reaches the journal, which shows warnings and errors only.
+    // The numbers go in the message too: the journal's formatter prints only the message.
+    const top = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+      .map(([key, n]) => `${key}=${n}`)
+      .join(', ');
     logger.warn(
       { total, perHour: total * 6, calls: Object.fromEntries(counts) },
-      'EVM RPC calls in the last 10 minutes',
+      `EVM RPC calls in the last 10 minutes: ${total} (about ${total * 6} an hour). ${top}`,
     );
   }, 600_000);
   rpcReport.unref?.();
