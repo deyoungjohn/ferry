@@ -344,7 +344,7 @@ describe('Solver Early Release and Automatic Refund Keeper', () => {
     expect(refundMock).toHaveBeenCalledTimes(1);
   });
 
-  it('refund keeper reads an expired, never-locked quote once, and sweeps at most once a minute', async () => {
+  it('refund keeper never reads an expired, never-locked quote', async () => {
     const db = new SolverDatabase(':memory:');
     const now = Math.floor(Date.now() / 1000);
     const terms = makeTerms({ evmDeadline: now - 100 });
@@ -384,8 +384,62 @@ describe('Solver Early Release and Automatic Refund Keeper', () => {
       await engine.runRefundKeeper();
       await engine.runRefundKeeper(); // same minute: skipped
       t += 61_000;
-      await engine.runRefundKeeper(); // next sweep: the absent lock is not read again
-      expect(getLock).toHaveBeenCalledTimes(1);
+      await engine.runRefundKeeper();
+      // An expired quote nobody locked against is never read at all.
+      expect(getLock).toHaveBeenCalledTimes(0);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it('an order whose state has not moved for a minute is read every 15 s, not every pass', async () => {
+    const db = new SolverDatabase(':memory:');
+    const now = Math.floor(Date.now() / 1000);
+    const terms = makeTerms({ evmDeadline: now + 3600 });
+    db.saveOrder({
+      id: 'ord-stalled',
+      direction: 'EVM_TO_BCH',
+      status: 'USER_LOCK_SEEN',
+      userCounterAddress: terms.userEvmAddress,
+      lockId: terms.hashLock,
+      termsJson: stringifyTerms(terms),
+      hashLock: terms.hashLock,
+      userLockTxId: '0x' + '11'.repeat(32),
+      createdAt: now,
+      updatedAt: now,
+    });
+    const getLock = vi.fn(async () => ({
+      status: 'locked' as const,
+      txid: '0x' + '11'.repeat(32),
+    }));
+    const evmPort: EvmChainPort = {
+      getTip: async () => ({ height: 1000, finalized: true }),
+      getLock,
+      isFinal: async () => false, // never final: the order stays where it is
+      broadcast: async () => 'evm_ok',
+      isOnChain: async () => true,
+      getLockEvidence: async () => null,
+    };
+    const bchPort: BchChainPort = {
+      getTip: async () => ({ height: 330000, hash: '0x0' }),
+      isQuorumHealthy: () => true,
+      isQuotingEnabled: () => true,
+      broadcast: async () => 'bch_ok',
+      isOnChain: async () => false,
+      getScriptHashHistory: async () => [],
+    };
+    const engine = newTestEngine(db, bchPort, evmPort);
+    const realNow = Date.now;
+    let t = realNow();
+    Date.now = () => t;
+    try {
+      // Five minutes of 3 s passes: about 20 reads in the first minute, then one every 15 s.
+      for (let i = 0; i < 100; i += 1) {
+        await engine.reconcileOrders().catch(() => undefined);
+        t += 3_000;
+      }
+      expect(getLock.mock.calls.length).toBeLessThan(45);
+      expect(getLock.mock.calls.length).toBeGreaterThan(20);
     } finally {
       Date.now = realNow;
     }

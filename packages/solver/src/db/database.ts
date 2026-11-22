@@ -1171,9 +1171,12 @@ export class SolverDatabase {
   listOrdersForKeeper(): OrderRecord[] {
     const stmt = this.db.prepare(`
       SELECT * FROM orders
-      WHERE status NOT IN ('DONE', 'RELEASED', 'SOLVER_REFUNDED', 'SUPERSEDED', 'CANCELLED')
+      WHERE status NOT IN ('DONE', 'RELEASED', 'SOLVER_REFUNDED', 'SUPERSEDED', 'CANCELLED',
+                           'QUOTED', 'EXPIRED', 'REJECTED')
       ORDER BY created_at ASC
     `);
+    // Quotes nobody locked against (quoted, expired, refused) have nothing to refund: they are
+    // left out for good, so no sweep and no restart ever reads them again.
     const rows = stmt.all() as Array<Record<string, unknown>>;
     return rows.map((row) => this.mapOrderRow(row));
   }

@@ -535,6 +535,25 @@ export class SolverEngine {
   private readonly quotedPolledAt = new Map<string, number>();
 
   private readonly waitingPolledAt = new Map<string, number>();
+  private readonly statusSince = new Map<
+    string,
+    { readonly status: string; readonly since: number }
+  >();
+
+  /** Whether an order has kept the same status for more than a minute. */
+  private stalled(record: OrderRecord): boolean {
+    const nowMs = Date.now();
+    const seen = this.statusSince.get(record.id);
+    if (!seen || seen.status !== record.status) {
+      this.statusSince.set(record.id, { status: record.status, since: nowMs });
+      if (this.statusSince.size > 5_000) {
+        const first = this.statusSince.keys().next().value;
+        if (first !== undefined) this.statusSince.delete(first);
+      }
+      return false;
+    }
+    return nowMs - seen.since > 60_000;
+  }
 
   /** Whether an order waiting on the person is due for its next read (every 15 s). */
   private waitingPollDue(orderId: string): boolean {
@@ -612,6 +631,11 @@ export class SolverEngine {
         orderRecord.status === 'SOLVER_LOCK_SEEN' &&
         !this.waitingPollDue(orderRecord.id)
       ) {
+        continue;
+      }
+      // Any order whose state has not moved for a minute (a held send link, a stuck step, a lock
+      // waiting for confirmations that will not come) is read every 15 s, not every pass.
+      if (this.stalled(orderRecord) && !this.waitingPollDue(orderRecord.id)) {
         continue;
       }
       try {
