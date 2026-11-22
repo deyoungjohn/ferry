@@ -31,17 +31,50 @@ export interface ChainlinkReader {
   latestRoundData(feed: Address): Promise<ChainlinkRound>;
 }
 
-export function viemChainlinkReader(client: PublicClient): ChainlinkReader {
+/** How long a feed's latest round is reused. Feeds update on a heartbeat of hours or a 0.5% move. */
+export const CHAINLINK_ROUND_CACHE_MS = 30_000;
+
+export function viemChainlinkReader(
+  client: PublicClient,
+  nowMs: () => number = Date.now,
+): ChainlinkReader {
+  // A feed's decimals never change; its round is reused for a short while. Every quote, preview,
+  // health check and cost estimate reads prices, and each read was two RPC calls.
+  const decimalsByFeed = new Map<string, number>();
+  const roundByFeed = new Map<string, { at: number; round: ChainlinkRound }>();
   return {
     async decimals(feed: Address): Promise<number> {
+      const key = feed.toLowerCase();
+      const known = decimalsByFeed.get(key);
+      if (known !== undefined) return known;
+      const value = await readDecimals(feed);
+      decimalsByFeed.set(key, value);
+      return value;
+    },
+    async latestRoundData(feed: Address): Promise<ChainlinkRound> {
+      const key = feed.toLowerCase();
+      const kept = roundByFeed.get(key);
+      if (kept && nowMs() - kept.at < CHAINLINK_ROUND_CACHE_MS)
+        return kept.round;
+      const round = await readRound(feed);
+      roundByFeed.set(key, { at: nowMs(), round });
+      return round;
+    },
+  };
+
+  async function readDecimals(feed: Address): Promise<number> {
+    {
       const result = await client.readContract({
         address: feed,
         abi: chainlinkAggregatorAbi,
         functionName: 'decimals',
       });
       return Number(result);
-    },
-    async latestRoundData(feed: Address): Promise<ChainlinkRound> {
+    }
+  }
+
+  async function readRound(feed: Address): Promise<ChainlinkRound> {
+    {
       const result = await client.readContract({
         address: feed,
         abi: chainlinkAggregatorAbi,
@@ -55,8 +88,8 @@ export function viemChainlinkReader(client: PublicClient): ChainlinkReader {
         updatedAt,
         answeredInRound,
       };
-    },
-  };
+    }
+  }
 }
 
 export interface ChainlinkPriceSourceOptions {

@@ -253,7 +253,8 @@ export async function startSolver(
     const counts = takeRpcCallCounts();
     let total = 0;
     for (const n of counts.values()) total += n;
-    logger.info(
+    // Warn level so it also reaches the journal, which shows warnings and errors only.
+    logger.warn(
       { total, perHour: total * 6, calls: Object.fromEntries(counts) },
       'EVM RPC calls in the last 10 minutes',
     );
