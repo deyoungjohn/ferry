@@ -344,6 +344,53 @@ describe('Solver Early Release and Automatic Refund Keeper', () => {
     expect(refundMock).toHaveBeenCalledTimes(1);
   });
 
+  it('refund keeper reads an expired, never-locked quote once, and sweeps at most once a minute', async () => {
+    const db = new SolverDatabase(':memory:');
+    const now = Math.floor(Date.now() / 1000);
+    const terms = makeTerms({ evmDeadline: now - 100 });
+    db.saveOrder({
+      id: 'ord-keeper-absent',
+      direction: 'EVM_TO_BCH',
+      status: 'EXPIRED',
+      userCounterAddress: terms.userEvmAddress,
+      lockId: terms.hashLock,
+      termsJson: stringifyTerms(terms),
+      hashLock: terms.hashLock,
+      createdAt: now - 200,
+      updatedAt: now - 200,
+    });
+    const getLock = vi.fn(async () => ({ status: 'none' as const }));
+    const evmPort: EvmChainPort = {
+      getTip: async () => ({ height: 1000, finalized: true }),
+      getLock,
+      isFinal: async () => true,
+      broadcast: async () => 'evm_ok',
+      isOnChain: async () => false,
+      refund: vi.fn(),
+    };
+    const bchPort: BchChainPort = {
+      getTip: async () => ({ height: 330000, hash: '0x0' }),
+      isQuorumHealthy: () => true,
+      isQuotingEnabled: () => true,
+      broadcast: async () => 'bch_ok',
+      isOnChain: async () => false,
+      getScriptHashHistory: async () => [],
+    };
+    const engine = newTestEngine(db, bchPort, evmPort);
+    const realNow = Date.now;
+    let t = realNow();
+    Date.now = () => t;
+    try {
+      await engine.runRefundKeeper();
+      await engine.runRefundKeeper(); // same minute: skipped
+      t += 61_000;
+      await engine.runRefundKeeper(); // next sweep: the absent lock is not read again
+      expect(getLock).toHaveBeenCalledTimes(1);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   describe('Early release on the Bitcoin Cash side (reverse swaps: BCH_TO_EVM)', () => {
     const makeReverseTerms = (overrides = {}) =>
       parseOrderTerms({

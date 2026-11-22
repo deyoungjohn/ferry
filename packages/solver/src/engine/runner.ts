@@ -114,6 +114,8 @@ function withTimeout<T>(
 export const QUOTED_POLL_MS = 10_000;
 /** How often an order waiting on the person's claim is read. */
 export const WAITING_POLL_MS = 15_000;
+/** How often the refund keeper sweeps expired swaps. */
+export const KEEPER_INTERVAL_MS = 60_000;
 
 export class SolverEngine {
   private running = false;
@@ -1266,6 +1268,7 @@ export class SolverEngine {
   }
 
   private readonly keeperAttempted = new Set<string>();
+  private keeperRanAt = 0;
 
   /**
    * Whether the user locked after the quote lapsed. The deadline is the user's: a lock made in time
@@ -1426,6 +1429,9 @@ export class SolverEngine {
 
   async runRefundKeeper(): Promise<void> {
     if (!this.executionReady || !this.evmPort.refund) return;
+    // Once a minute is enough for deadlines measured in hours; it ran on every 3 s pass.
+    if (Date.now() - this.keeperRanAt < KEEPER_INTERVAL_MS) return;
+    this.keeperRanAt = Date.now();
     const now = Math.floor(Date.now() / 1000);
     const orders = this.db.listOrdersForKeeper();
 
@@ -1484,6 +1490,10 @@ export class SolverEngine {
             type: 'COUNTER_DEADLINE_PASSED',
             refundTxId: lockState.txid ?? '',
           });
+        } else {
+          // Absent or claimed after the deadline is final (no lock can be made once its deadline
+          // has passed): never read it again. Every expired quote was read every 3 s, forever.
+          this.keeperAttempted.add(lockId);
         }
       } catch (err) {
         this.keeperAttempted.add(lockId);
