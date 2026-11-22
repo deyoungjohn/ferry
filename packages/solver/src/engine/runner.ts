@@ -112,6 +112,8 @@ function withTimeout<T>(
 
 /** How often a quoted order (no lock yet) is read on chain, in milliseconds. */
 export const QUOTED_POLL_MS = 10_000;
+/** How often an order waiting on the person's claim is read. */
+export const WAITING_POLL_MS = 15_000;
 
 export class SolverEngine {
   private running = false;
@@ -530,6 +532,21 @@ export class SolverEngine {
 
   private readonly quotedPolledAt = new Map<string, number>();
 
+  private readonly waitingPolledAt = new Map<string, number>();
+
+  /** Whether an order waiting on the person is due for its next read (every 15 s). */
+  private waitingPollDue(orderId: string): boolean {
+    const nowMs = Date.now();
+    const last = this.waitingPolledAt.get(orderId);
+    if (last !== undefined && nowMs - last < WAITING_POLL_MS) return false;
+    this.waitingPolledAt.set(orderId, nowMs);
+    if (this.waitingPolledAt.size > 5_000) {
+      const first = this.waitingPolledAt.keys().next().value;
+      if (first !== undefined) this.waitingPolledAt.delete(first);
+    }
+    return true;
+  }
+
   /** Whether a quoted order is due for its next chain read, and records the read when it is. */
   private quotedPollDue(record: OrderRecord): boolean {
     const nowMs = Date.now();
@@ -585,6 +602,14 @@ export class SolverEngine {
       // (30 s once the quote has expired) is enough. Every quote used to be read every 3 s for
       // about 15 minutes, about 300 reads each.
       if (orderRecord.status === 'QUOTED' && !this.quotedPollDue(orderRecord)) {
+        continue;
+      }
+      // An order waiting on the person (the solver's lock is out, the claim is theirs) can wait
+      // for hours, a send link for days: read it every 15 s, not every pass.
+      if (
+        orderRecord.status === 'SOLVER_LOCK_SEEN' &&
+        !this.waitingPollDue(orderRecord.id)
+      ) {
         continue;
       }
       try {

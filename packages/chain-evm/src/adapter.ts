@@ -479,7 +479,7 @@ export class EvmChainAdapter implements ChainAdapter {
   /** The head block, read at most every 3 seconds (one engine pass asks for it several times). */
   private async headBlock(): Promise<bigint> {
     const now = Date.now();
-    if (this.headCache && now - this.headCache.at < 3_000) {
+    if (this.headCache && now - this.headCache.at < 10_000) {
       return this.headCache.block;
     }
     const block = await this.client.getBlockNumber();
@@ -733,9 +733,10 @@ export class EvmChainAdapter implements ChainAdapter {
     timestamp: number;
     ageSeconds: number;
   }> {
-    // Read at most every 3 seconds: health checks, the engine and quotes all ask for it.
+    // Read at most every 10 seconds: health checks, the engine and quotes all ask for it (the tip
+    // may be 60 s old before quoting stops, so 10 s costs nothing).
     const nowMs = Date.now();
-    if (this.tipCache && nowMs - this.tipCache.at < 3_000) {
+    if (this.tipCache && nowMs - this.tipCache.at < 10_000) {
       const { height, timestamp } = this.tipCache.value;
       return {
         height,

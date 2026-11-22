@@ -3,7 +3,7 @@ import {
   createWalletClient,
   type PublicClient,
 } from 'viem';
-import { rpcTransport } from '@ferry/chain-evm';
+import { rpcTransport, takeRpcCallCounts } from '@ferry/chain-evm';
 import { privateKeyToAccount } from 'viem/accounts';
 import { base, baseSepolia } from 'viem/chains';
 import { EvmChainAdapter, type EvmChainAdapterOptions } from '@ferry/chain-evm';
@@ -246,6 +246,19 @@ export async function startSolver(
   // 10. Start background services
   await bchClient.connect();
   await engine.start();
+
+  // EVM RPC calls per endpoint host and method, every 10 minutes, so a provider's quota can be
+  // traced to the code that spends it.
+  const rpcReport = setInterval(() => {
+    const counts = takeRpcCallCounts();
+    let total = 0;
+    for (const n of counts.values()) total += n;
+    logger.info(
+      { total, perHour: total * 6, calls: Object.fromEntries(counts) },
+      'EVM RPC calls in the last 10 minutes',
+    );
+  }, 600_000);
+  rpcReport.unref?.();
 
   if (!overrides.skipListen) {
     const address = await app.listen({

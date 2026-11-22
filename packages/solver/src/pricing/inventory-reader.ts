@@ -92,7 +92,8 @@ export class InventoryReader {
     this.solverBchScriptHash = options.solverBchScriptHash;
     // Inventory only changes when a swap moves it: 15 s keeps the swap card's 15 s refresh to one
     // read per chain instead of one per visitor.
-    this.cacheTtlSeconds = options.cacheTtlSeconds ?? 15;
+    // 60 s: the swap card asks every 15 s from every open tab; each read touches six chains.
+    this.cacheTtlSeconds = options.cacheTtlSeconds ?? 60;
   }
 
   private getAdapter(chain?: string): EvmChainAdapter {
