@@ -238,11 +238,12 @@ export class QuoteBuilder {
       };
     }
 
-    // 4. Rule (a) Peg guard check on primary prices
-    const isPayStable = ['PUSD', 'MUSD', 'USDC', 'USDT', 'USDG'].includes(
+    // 4. Rule (a) Peg guard check on primary prices. Not MUSD: its thin Cauldron pool sits just over
+    // 1% from $1 for long stretches, and it is priced at that live price anyway.
+    const isPayStable = ['PUSD', 'USDC', 'USDT', 'USDG'].includes(
       params.payAsset.toUpperCase(),
     );
-    const isReceiveStable = ['PUSD', 'MUSD', 'USDC', 'USDT', 'USDG'].includes(
+    const isReceiveStable = ['PUSD', 'USDC', 'USDT', 'USDG'].includes(
       params.receiveAsset.toUpperCase(),
     );
 
