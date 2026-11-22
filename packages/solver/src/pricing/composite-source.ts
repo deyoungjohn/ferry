@@ -125,8 +125,10 @@ export class RoutePriceSource implements PriceSource {
         const maxAge = symbol === 'BCH' ? 60 : this.cauldronMaxAgeSeconds;
         assertFreshPrice(primary, now, maxAge);
 
-        // Rule (a) Peg guard: refuse when primary price is more than PEG_TOLERANCE from $1
-        if (symbol === 'PUSD' || symbol === 'MUSD') {
+        // Rule (a) Peg guard: refuse when primary price is more than PEG_TOLERANCE from $1.
+        // PUSD only: MUSD's thin Cauldron pool sits just over 1% from $1 for long stretches; MUSD
+        // is still priced at its live Cauldron price, so a quote never assumes $1.
+        if (symbol === 'PUSD') {
           const pegDiff = absDiff(primary.usdPrice, 1_000_000n);
           if (pegDiff > this.pegToleranceUsdMicros) {
             const devPct = (Number(pegDiff) / 10_000).toFixed(2);
