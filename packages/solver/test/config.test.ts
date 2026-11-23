@@ -141,4 +141,22 @@ describe('mainnet defaults from the recorded chain facts', () => {
       '0x1234567890123456789012345678901234567890',
     );
   });
+
+  it('PRICE_GUARDS=off sets every price tolerance beyond any real price; unset keeps the defaults', () => {
+    const validTestnetEnv: Record<string, string> = {
+      NETWORK: 'testnet',
+      BCH_ELECTRUM_URLS:
+        'wss://chipnet.imaginary.cash:50004,wss://blackie.c3-soft.com:64004',
+      SOLVER_EVM_PRIVATE_KEY: DEFAULT_DEV_EVM_PRIVATE_KEY,
+      ALLOW_DEV_KEYS: 'true',
+      OPERATOR_TOKEN: 'a'.repeat(32),
+    };
+    const on = loadConfigFromEnv(validTestnetEnv);
+    expect(on.pegToleranceUsdMicros).toBe(10_000n);
+    const off = loadConfigFromEnv({ ...validTestnetEnv, PRICE_GUARDS: 'off' });
+    expect(off.pegToleranceUsdMicros).toBeGreaterThan(100_000_000n);
+    expect(off.sourceDisagreementRefuseUsdMicros).toBeGreaterThan(100_000_000n);
+    expect(off.sourceDisagreementWarnUsdMicros).toBeGreaterThan(100_000_000n);
+    expect(off.bchUsdDisagreementPercent).toBeGreaterThan(1_000);
+  });
 });

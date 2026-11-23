@@ -65,9 +65,13 @@ export class RoutePriceSource implements PriceSource {
       options.paryonMaxAgeSeconds ?? DEFAULT_PARYON_MAX_AGE_SECONDS;
     this.cauldronMaxAgeSeconds =
       options.cauldronMaxAgeSeconds ?? DEFAULT_CAULDRON_MAX_AGE_SECONDS;
-    const envTolerance =
+    const guardsOff =
       typeof process !== 'undefined' &&
-      process.env.USDG_PEG_REFUSAL_TOLERANCE_USD_MICROS
+      (process.env.PRICE_GUARDS ?? '').trim().toLowerCase() === 'off';
+    const envTolerance = guardsOff
+      ? 1_000_000_000_000n
+      : typeof process !== 'undefined' &&
+          process.env.USDG_PEG_REFUSAL_TOLERANCE_USD_MICROS
         ? BigInt(process.env.USDG_PEG_REFUSAL_TOLERANCE_USD_MICROS)
         : undefined;
     this.usdgPegRefusalToleranceUsdMicros =

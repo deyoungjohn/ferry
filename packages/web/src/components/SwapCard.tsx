@@ -320,6 +320,8 @@ export function SwapCard({
         }
         quoteSecretRef.current = built.secret;
         const quoteReq = built.request;
+        // A warning belongs to the quote it was made for: switching token must not keep it.
+        setPriceWarning(null);
 
         const fetchImpl =
           typeof window !== 'undefined' ? window.fetch.bind(window) : fetch;
@@ -350,7 +352,9 @@ export function SwapCard({
                   const pricingCheck = verifyPricing(
                     result.best.quote.terms,
                     spot.usdPrice,
-                    '0.02',
+                    // A thin pool can sit a few cents off the live price; the quote is signed and
+                    // shows its own evidence. Only a large gap is worth a warning.
+                    '0.10',
                   );
                   if (pricingCheck.status === 'warn') {
                     setPriceWarning(
@@ -366,6 +370,7 @@ export function SwapCard({
               }
             } else {
               setBestSolverQuote(null);
+              setPriceWarning(null);
               const firstFailure = result.failures[0];
               if (firstFailure?.kind === 'refusal' && firstFailure.refusal) {
                 setFailureDetail(null);

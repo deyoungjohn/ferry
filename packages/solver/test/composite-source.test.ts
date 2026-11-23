@@ -56,6 +56,23 @@ describe('RoutePriceSource (Composite Pricing)', () => {
     );
   });
 
+  it('prices a deviating PUSD at its live price when the guards are off (PRICE_GUARDS=off)', async () => {
+    const now = 1700000000;
+    const fakeBchSource = {
+      async getPrice() {
+        return { usdPrice: 950_000n, source: 'cauldron-test', asOf: now };
+      },
+    };
+    const source = new RoutePriceSource({
+      chainConfig,
+      bchSource: fakeBchSource,
+      nowSeconds: () => now,
+      pegToleranceUsdMicros: 1_000_000_000_000n,
+    });
+    const reading = await source.getPrice('PUSD');
+    expect(reading.usdPrice).toBe(950_000n);
+  });
+
   it('delegates to EVM price sources for USDC/USDT', async () => {
     const now = 1700000000;
     const fakeEvmSource = {

@@ -223,6 +223,17 @@ function firstUrl(value: string | undefined): string | undefined {
  * HTLC address, public RPC); the environment only overrides them. FERRY_HTLC_ADDRESS is the one
  * address of the contract on every chain. The RPC is RPC_URL_BASE, as for every other chain.
  */
+/** A tolerance no real price reaches: the guard never trips (USD micros; $1,000,000 off a dollar). */
+const GUARD_OFF_USD_MICROS = '1000000000000';
+const GUARD_OFF_PERCENT = '1000000';
+
+/** Whether the price guards are switched off for a demo or judging period. */
+export function priceGuardsOff(
+  env: Record<string, string | undefined>,
+): boolean {
+  return (env.PRICE_GUARDS ?? '').trim().toLowerCase() === 'off';
+}
+
 function mainnetBaseDefaults(env: Record<string, string | undefined>) {
   const base = loadChainConfig({ network: 'mainnet', env }).facts.find(
     (c) => c.id === 'base',
@@ -335,12 +346,19 @@ export function loadConfigFromEnv(
     bchCarrySats: env.BCH_CARRY_SATS,
     bchMaxFeeSats: env.BCH_MAX_FEE_SATS,
     skewMaxBps: env.SKEW_MAX_BPS,
-    pegToleranceUsdMicros: env.PEG_TOLERANCE_USD_MICROS || env.PEG_TOLERANCE,
-    sourceDisagreementWarnUsdMicros:
-      env.SOURCE_DISAGREEMENT_WARN_USD_MICROS || env.SOURCE_DISAGREEMENT_WARN,
-    sourceDisagreementRefuseUsdMicros:
-      env.SOURCE_DISAGREEMENT_REFUSE_USD_MICROS ||
-      env.SOURCE_DISAGREEMENT_REFUSE,
+    // PRICE_GUARDS=off lifts every price refusal (peg guard, source disagreement, BCH/USD
+    // disagreement): quotes are priced at the live price whatever it is. For a demo or judging
+    // period only; unset it to bring the guards back.
+    pegToleranceUsdMicros: priceGuardsOff(env)
+      ? GUARD_OFF_USD_MICROS
+      : env.PEG_TOLERANCE_USD_MICROS || env.PEG_TOLERANCE,
+    sourceDisagreementWarnUsdMicros: priceGuardsOff(env)
+      ? GUARD_OFF_USD_MICROS
+      : env.SOURCE_DISAGREEMENT_WARN_USD_MICROS || env.SOURCE_DISAGREEMENT_WARN,
+    sourceDisagreementRefuseUsdMicros: priceGuardsOff(env)
+      ? GUARD_OFF_USD_MICROS
+      : env.SOURCE_DISAGREEMENT_REFUSE_USD_MICROS ||
+        env.SOURCE_DISAGREEMENT_REFUSE,
     keeperRefundMinMultiplier:
       env.KEEPER_REFUND_MIN_MULTIPLIER !== undefined
         ? Number(env.KEEPER_REFUND_MIN_MULTIPLIER)
@@ -360,7 +378,9 @@ export function loadConfigFromEnv(
     bchUsdMaxAgeSeconds: env.BCH_USD_MAX_AGE_SECONDS,
     baseGasMaxAgeSeconds: env.BASE_GAS_MAX_AGE_SECONDS,
     bchFeeRateMaxAgeSeconds: env.BCH_FEE_RATE_MAX_AGE_SECONDS,
-    bchUsdDisagreementPercent: env.BCH_USD_DISAGREEMENT_PERCENT,
+    bchUsdDisagreementPercent: priceGuardsOff(env)
+      ? GUARD_OFF_PERCENT
+      : env.BCH_USD_DISAGREEMENT_PERCENT,
     tpusdCategory: env.TPUSD_CATEGORY,
     tmusdCategory: env.TMUSD_CATEGORY,
     allowMockPaylinkSignatures:
