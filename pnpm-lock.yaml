@@ -417,6 +417,9 @@ importers:
       '@ferry/htlc-evm':
         specifier: workspace:*
         version: link:../htlc-evm
+      '@ferry/recover-cli':
+        specifier: workspace:*
+        version: link:../recover-cli
       viem:
         specifier: 2.57.10
         version: 2.57.10(typescript@5.9.3)(zod@4.6.7)

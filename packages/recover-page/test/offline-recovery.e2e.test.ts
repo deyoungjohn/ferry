@@ -366,7 +366,7 @@ describeE2e(
     it('says plainly what is wrong when the file is not a recovery file', async () => {
       const { page, context } = await openPage();
       await page.fill('#file-text', '{"hello": 1}');
-      await page.getByRole('button', { name: 'Read the pasted file' }).click();
+      await page.getByRole('button', { name: 'Load File' }).click();
       expect(await page.locator('#output').textContent()).toMatch(
         /not a Ferry recovery file/,
       );

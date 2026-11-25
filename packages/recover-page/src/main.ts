@@ -1,11 +1,20 @@
 import type { RecoveryFile } from '@ferry/core';
 import { inspectRecovery, loadRecoveryFile, type Inspection } from './logic.js';
+import { scanEvmSignature } from '@ferry/recover-cli/wallet-scan';
 import {
   broadcastBch,
   createBrowserPorts,
   sendWithWallet,
   type Eip1193,
 } from './ports.js';
+import {
+  politeLockReader,
+  SCAN_CONCURRENCY,
+  refundCall,
+  signRecoveryKey,
+  swapState,
+  walletRecoveryChains,
+} from './wallet.js';
 
 /** Replaced at build time from the chain facts: public endpoints per EVM chain id. */
 declare const __RPC_URLS__: Record<number, string[]>;
@@ -54,12 +63,18 @@ function copyButton(label: string, text: string): HTMLButtonElement {
 }
 
 const root = document.getElementById('app')!;
+const outputHeading = h(
+  'h2',
+  { class: 'section', hidden: 'true' },
+  'What you can do now',
+);
 const output = h('div', { id: 'output', 'aria-live': 'polite' });
 const fileText = h('textarea', {
   id: 'file-text',
   rows: '6',
-  placeholder: 'Or paste the contents of the recovery file here',
+  placeholder: '{"version": 1, "orderId": "0x...", ...}',
   'aria-label': 'Recovery file contents',
+  oninput: () => syncLoadButton(),
 });
 const evmEndpoint = h('input', {
   id: 'evm-endpoint',
@@ -77,7 +92,9 @@ const bchServer = h('input', {
 let current: RecoveryFile | null = null;
 
 function show(...nodes: Child[]) {
-  output.replaceChildren(...(nodes.filter(Boolean) as Node[]));
+  const kept = nodes.filter(Boolean) as Node[];
+  output.replaceChildren(...kept);
+  outputHeading.hidden = kept.length === 0;
 }
 
 function note(text: string, kind: 'ok' | 'warn' | 'bad' = 'ok') {
@@ -441,9 +458,26 @@ function load(json: string) {
   void check();
 }
 
+const loadButton = h(
+  'button',
+  {
+    type: 'button',
+    class: 'load',
+    disabled: 'true',
+    onclick: () => load(fileText.value),
+  },
+  'Load File',
+);
+
+function syncLoadButton() {
+  if (fileText.value.trim()) loadButton.removeAttribute('disabled');
+  else loadButton.setAttribute('disabled', 'true');
+}
+
 const fileInput = h('input', {
   id: 'file-input',
   type: 'file',
+  class: 'sr-only',
   accept: '.json,application/json',
   'aria-label': 'Recovery file',
   onchange: async (event: Event) => {
@@ -452,28 +486,204 @@ const fileInput = h('input', {
   },
 });
 
+const dropzone = h(
+  'label',
+  {
+    class: 'dropzone',
+    ondragover: (event: Event) => event.preventDefault(),
+    ondrop: async (event: Event) => {
+      event.preventDefault();
+      const file = (event as DragEvent).dataTransfer?.files?.[0];
+      if (file) load(await file.text());
+    },
+  },
+  h('span', { class: 'drop-title' }, 'Choose recovery JSON file'),
+  h('span', { class: 'drop-hint' }, 'or drag and drop here'),
+  fileInput,
+);
+
+// ---- Recover with your wallet: sign one message, derive the secrets, scan every chain ----
+
+const walletStatus = h('p', { class: 'status', role: 'status' });
+const walletResults = h('div', { 'data-testid': 'wallet-recovery-results' });
+const walletButton = h(
+  'button',
+  { type: 'button', class: 'pill', onclick: () => void recoverWithWallet() },
+  'Recover with wallet',
+);
+
+function setWalletStatus(text: string) {
+  walletStatus.textContent = text;
+}
+
+function refundRow(
+  swap: Awaited<ReturnType<typeof scanEvmSignature>>['swaps'][number],
+  provider: Eip1193,
+): HTMLElement {
+  const state = swapState(swap, Math.floor(Date.now() / 1000));
+  const result = h('span', { class: 'status' });
+  const cells: Child[] = [
+    h(
+      'div',
+      { class: 'row-head' },
+      h('span', { class: 'row-name' }, swap.chainName),
+      h('span', { class: 'row-state' }, state.label),
+    ),
+  ];
+  if (state.kind === 'refundable') {
+    cells.push(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'pill small',
+          onclick: async () => {
+            result.textContent = 'Check your wallet…';
+            try {
+              const hash = await sendWithWallet(provider, refundCall(swap));
+              result.textContent = `Sent. Transaction: ${hash}. It can take a minute to confirm.`;
+            } catch (error) {
+              result.textContent =
+                error instanceof Error ? error.message : String(error);
+            }
+          },
+        },
+        'Send the refund with my wallet',
+      ),
+      result,
+    );
+  }
+  return h('li', { class: 'row' }, ...cells);
+}
+
+async function recoverWithWallet() {
+  walletResults.replaceChildren();
+  const provider = (window as unknown as { ethereum?: Eip1193 }).ethereum;
+  if (!provider) {
+    setWalletStatus(
+      'No browser wallet was found. Open this page in a browser with a wallet extension, or load a recovery file below.',
+    );
+    return;
+  }
+  walletButton.setAttribute('disabled', 'true');
+  setWalletStatus('Sign the Ferry recovery message in your wallet…');
+  try {
+    const { owner, signature } = await signRecoveryKey(provider);
+    walletButton.textContent = 'Scanning…';
+    const result = await scanEvmSignature({
+      signature,
+      owner,
+      chains: walletRecoveryChains(),
+      gap: 20,
+      concurrency: SCAN_CONCURRENCY,
+      readLock: politeLockReader(),
+      onProgress: (progress) => {
+        walletButton.textContent = `Scanning… ${progress.scanned} checked, ${progress.found} found`;
+      },
+    });
+    const open = result.swaps.filter((swap) => swap.status === 'locked');
+    if (result.errors.length > 0) {
+      setWalletStatus(
+        `Some chains could not be read: ${result.errors.map((item) => item.chain).join(', ')}.`,
+      );
+    } else if (result.swaps.length === 0) {
+      setWalletStatus('No Ferry locks were found for this wallet.');
+    } else {
+      setWalletStatus('');
+    }
+    if (result.swaps.length > 0) {
+      walletResults.replaceChildren(
+        open.length > 0
+          ? h(
+              'div',
+              {},
+              h('h4', {}, `Needs your action (${open.length})`),
+              h(
+                'ul',
+                { class: 'rows' },
+                ...open.map((swap) => refundRow(swap, provider)),
+              ),
+            )
+          : h(
+              'p',
+              { class: 'status ok', 'data-testid': 'nothing-to-recover' },
+              'Nothing to recover: every swap found for this wallet is finished.',
+            ),
+      );
+    }
+  } catch (error) {
+    setWalletStatus(
+      error instanceof Error
+        ? error.message
+        : 'The wallet scan did not finish.',
+    );
+  } finally {
+    walletButton.removeAttribute('disabled');
+    walletButton.textContent = 'Recover with wallet';
+  }
+}
+
+const DOCS = 'https://ferry.incepture.dev/docs/recovery';
+
 root.append(
-  h('h1', {}, 'Ferry recovery'),
   h(
-    'p',
-    { class: 'lead' },
-    'Get your funds back, or finish a swap, from your recovery file. This page is a single file. It needs no Ferry website and no solver: it reads public blockchain servers directly and works from your own computer.',
+    'header',
+    { class: 'top' },
+    h(
+      'div',
+      {},
+      h('h1', {}, 'Recover a Swap'),
+      h(
+        'p',
+        { class: 'sub' },
+        'Claim or refund an atomic swap directly from your recovery file, independent of any server. ',
+        h(
+          'a',
+          { href: DOCS, target: '_blank', rel: 'noopener noreferrer' },
+          'How recovery works',
+        ),
+      ),
+    ),
+    h(
+      'a',
+      {
+        class: 'back',
+        href: 'https://ferry.incepture.dev/',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+      },
+      '← Back to Swap',
+    ),
+  ),
+  h(
+    'section',
+    { class: 'card wallet', 'data-testid': 'recover-with-wallet' },
+    h('h2', {}, 'Recover with your wallet'),
+    h(
+      'p',
+      { class: 'muted' },
+      'Sign one fixed message with your EVM wallet. Ferry derives the swap secrets locally and scans every chain; the signature cannot move funds.',
+    ),
+    walletButton,
+    walletStatus,
+    walletResults,
   ),
   h(
     'section',
     { class: 'card' },
-    h('h2', {}, '1. Your recovery file'),
-    fileInput,
-    fileText,
+    h('h2', {}, 'Load Recovery File'),
+    dropzone,
     h(
-      'button',
-      { type: 'button', onclick: () => load(fileText.value) },
-      'Read the pasted file',
+      'label',
+      { class: 'paste-label', for: 'file-text' },
+      'Or paste recovery file JSON:',
     ),
+    fileText,
+    loadButton,
   ),
   h(
     'details',
-    { class: 'card' },
+    { class: 'card servers' },
     h('summary', {}, 'Use different servers (optional)'),
     h('label', {}, 'EVM endpoint ', evmEndpoint),
     h('label', {}, 'Bitcoin Cash server ', bchServer),
@@ -483,11 +693,26 @@ root.append(
       'Check again',
     ),
   ),
-  h('h2', {}, '2. What you can do now'),
+  outputHeading,
   output,
   h(
-    'p',
-    { class: 'muted' },
-    'Nothing leaves this page except reads from the blockchain servers and the transactions you choose to send. Your recovery file stays on your computer.',
+    'section',
+    { class: 'card info' },
+    h(
+      'h2',
+      {},
+      h('span', { class: 'i', 'aria-hidden': 'true' }, 'i'),
+      'What is a recovery file?',
+    ),
+    h(
+      'p',
+      { class: 'muted' },
+      'A recovery file is a local JSON backup created when you start a swap. It holds the contract addresses, lock scripts, refund deadlines and secret hash. Ferry is non-custodial: the contracts, not this page or any solver, hold your funds, and a refund after the deadline needs nobody’s permission.',
+    ),
+    h(
+      'p',
+      { class: 'muted' },
+      'This page is a single file with no installation. It needs no Ferry website and no solver: it reads public blockchain servers directly. Nothing leaves it except those reads and the transactions you choose to send, and your recovery file stays on your computer.',
+    ),
   ),
 );

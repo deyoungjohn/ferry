@@ -1,9 +1,9 @@
 :root {
   color-scheme: dark;
-  --bg: #080808;
+  --bg: #08080a;
   --fg: #f4f4f5;
   --muted: #a1a1aa;
-  --line: #27272a;
+  --line: #26262b;
   --lime: #c6f219;
   --bad: #f87171;
   --warn: #fbbf24;
@@ -20,12 +20,14 @@ body {
     sans-serif;
 }
 #app {
-  max-width: 720px;
+  max-width: 1120px;
   margin: 0 auto;
-  padding: 32px 16px 64px;
+  padding: 40px 24px 64px;
 }
 h1 {
-  font-size: 32px;
+  font-size: 40px;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
   margin: 0 0 8px;
 }
 h2 {
@@ -37,9 +39,9 @@ h2 {
 }
 .card {
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 16px;
-  margin: 16px 0;
+  border-radius: 28px;
+  padding: 24px 28px;
+  margin: 24px 0;
   background: #101012;
 }
 .card h2 {
@@ -136,4 +138,193 @@ pre.wrap {
 }
 summary {
   cursor: pointer;
+}
+
+a {
+  color: var(--lime);
+  text-underline-offset: 4px;
+}
+a:hover {
+  text-decoration: underline;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.sub {
+  margin: 0;
+  color: var(--muted);
+}
+.back {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #18181b;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.back:hover {
+  border-color: color-mix(in srgb, var(--lime) 40%, transparent);
+  text-decoration: none;
+}
+.card.wallet {
+  border-color: color-mix(in srgb, var(--lime) 30%, transparent);
+  background: color-mix(in srgb, var(--lime) 5%, var(--bg));
+}
+.card.wallet h2 {
+  font-size: 18px;
+}
+button.pill {
+  padding: 10px 22px;
+  margin-top: 8px;
+}
+button.pill.small {
+  padding: 6px 14px;
+  font-size: 13px;
+  margin: 8px 8px 0 0;
+}
+.status {
+  color: var(--warn);
+  font-size: 14px;
+  margin: 12px 0 0;
+}
+.status:empty {
+  display: none;
+}
+.status.ok {
+  color: #4ade80;
+}
+h4 {
+  margin: 16px 0 4px;
+  font-size: 14px;
+}
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.row {
+  padding: 10px 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  font-size: 14px;
+}
+.row-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+.row-name {
+  font-weight: 600;
+}
+.row-state {
+  color: var(--muted);
+}
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 128px;
+  border: 1px dashed var(--line);
+  border-radius: 20px;
+  background: #151518;
+  cursor: pointer;
+  text-align: center;
+}
+.dropzone:hover {
+  border-color: color-mix(in srgb, var(--lime) 50%, transparent);
+}
+.drop-title {
+  font-weight: 500;
+}
+.drop-hint {
+  color: #71717a;
+  font-size: 14px;
+}
+.paste-label {
+  margin-top: 24px;
+}
+textarea {
+  min-height: 112px;
+  border-radius: 20px;
+  background: #151518;
+  padding: 16px;
+}
+button.load {
+  background: #5f7d12;
+  color: #f4f4f5;
+  margin-top: 8px;
+  padding: 12px 22px;
+}
+button.load:not(:disabled) {
+  background: var(--lime);
+  color: #111;
+}
+button.load:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+}
+h2.section {
+  margin-top: 32px;
+}
+.info h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.i {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid var(--lime);
+  border-radius: 50%;
+  color: var(--lime);
+  font-size: 13px;
+  font-weight: 700;
+}
+details.servers {
+  padding: 16px 28px;
+}
+@media (max-width: 640px) {
+  #app {
+    padding: 24px 16px 48px;
+  }
+  h1 {
+    font-size: 32px;
+  }
+  .card {
+    padding: 20px;
+    border-radius: 24px;
+  }
+}
+
+.top > div {
+  flex: 1 1 520px;
+}
+.back {
+  align-self: flex-start;
+  white-space: nowrap;
+}
+[hidden] {
+  display: none !important;
 }

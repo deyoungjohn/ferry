@@ -194,7 +194,7 @@ Deploying (Caddy, systemd, the WizardConnect relay): [`deploy/README.md`](deploy
 
 ## Recovery without the website
 
-[`recover.html`](recover.html) is one self-contained page. Open it from your computer, load your recovery file, and it reads the chains directly and sends the claim or refund: an EVM transaction through your browser wallet, or a Bitcoin Cash transaction that needs no wallet. It needs no Ferry server and no solver.
+[`recover.html`](recover.html) is one self-contained page. Open it from your computer, press Recover with wallet (or load your recovery file), and it reads the chains directly and sends the claim or refund: an EVM transaction through your browser wallet, or a Bitcoin Cash transaction that needs no wallet. It needs no Ferry server and no solver.
 
 ## Build disclosure
 
