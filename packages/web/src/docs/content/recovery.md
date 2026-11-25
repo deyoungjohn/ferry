@@ -17,7 +17,7 @@ Each swap can also be saved as `ferry-<orderId>.json`. It holds the signed terms
 
 ## 3. Recover with no website
 
-`recover.html` is a single self-contained page. Download it from [/recover.html](/recover.html) or the repository root, open it from your own computer, and either press **Recover with wallet** (sign one message and it finds your swaps on every chain) or load your recovery file. It reads public chain servers directly and sends the claim or refund: an EVM transaction through your browser wallet, or a Bitcoin Cash transaction that needs no wallet at all. It needs no Ferry server and no solver.
+`recover.html` is a single self-contained page. Download it from [/recover.html](/recover.html) or the repository root, open it from your own computer, and either press **Recover with wallet** (sign one message and it finds your swaps on every chain, lets you refund a lock, or claim the funds a swap out of Bitcoin Cash locked for you) or load your recovery file. It reads public chain servers directly and sends the claim or refund: an EVM transaction through your browser wallet, or a Bitcoin Cash transaction that needs no wallet at all. It needs no Ferry server and no solver.
 
 For the command line there is `@ferry/recover-cli`. It prints the action without sending anything unless you add `--broadcast`:
 
@@ -28,7 +28,7 @@ node packages/recover-cli/dist/cli.js ferry-<orderId>.json --rpc <evm-rpc-url>
 
 ### Check your copy
 
-The page is identical in every build, so you can check any copy you were given, from a website, a download or an IPFS gateway. Its SHA-256 is `b9ad169ee63d10f486a63a1e611494551df5c3096f7316752fb8c3dabc615d45`, and its IPFS content address (CIDv1, default chunking) is `bafybeihgurg4abphds32bcm6mbrxc54bcwpzsh3xd4lleghhuwghcgb3vi`. To check it, run `sha256sum recover.html`. To rebuild it yourself, run `pnpm --filter @ferry/recover-page check`, which fails if the file in the repository differs from a fresh build. The page only reads public chain servers, so it works from any address, including an IPFS gateway.
+The page is identical in every build, so you can check any copy you were given, from a website, a download or an IPFS gateway. Its SHA-256 is `56aec043f8741f475d8dac4f0fa81aaf31634324dd0d8bf710c3d5d89630f64f`, and its IPFS content address (CIDv1, default chunking) is `bafybeiaufe73uj3j5ml6ip4moxf3d2j4m4aa5xybg4n3g6o4nrhxvqgcje`. To check it, run `sha256sum recover.html`. To rebuild it yourself, run `pnpm --filter @ferry/recover-page check`, which fails if the file in the repository differs from a fresh build. The page only reads public chain servers, so it works from any address, including an IPFS gateway.
 
 ## What can and cannot go wrong
 

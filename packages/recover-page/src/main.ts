@@ -1,6 +1,6 @@
 import type { RecoveryFile } from '@ferry/core';
 import { inspectRecovery, loadRecoveryFile, type Inspection } from './logic.js';
-import { scanEvmSignature } from '@ferry/recover-cli/wallet-scan';
+import { deriveRecoveryRoot, type Hex32 } from '@ferry/core';
 import {
   broadcastBch,
   createBrowserPorts,
@@ -8,7 +8,10 @@ import {
   type Eip1193,
 } from './ports.js';
 import {
+  claimCall,
   politeLockReader,
+  reverseState,
+  scanWalletSwaps,
   SCAN_CONCURRENCY,
   refundCall,
   signRecoveryKey,
@@ -516,21 +519,33 @@ function setWalletStatus(text: string) {
   walletStatus.textContent = text;
 }
 
-function refundRow(
-  swap: Awaited<ReturnType<typeof scanEvmSignature>>['swaps'][number],
+type FoundSwap = Awaited<ReturnType<typeof scanWalletSwaps>>['forward'][number];
+
+/** One found lock: the chain, what can be done, and the button that does it. */
+function swapRow(
+  swap: FoundSwap,
   provider: Eip1193,
+  kind: 'refund' | 'claim',
+  root: Hex32,
 ): HTMLElement {
-  const state = swapState(swap, Math.floor(Date.now() / 1000));
+  const now = Math.floor(Date.now() / 1000);
+  const state =
+    kind === 'refund' ? swapState(swap, now) : reverseState(swap, now);
+  const actionable = state.kind === 'refundable' || state.kind === 'claimable';
   const result = h('span', { class: 'status' });
   const cells: Child[] = [
     h(
       'div',
       { class: 'row-head' },
-      h('span', { class: 'row-name' }, swap.chainName),
+      h(
+        'span',
+        { class: 'row-name' },
+        `${swap.chainName} · ${kind === 'claim' ? 'swap out of Bitcoin Cash' : 'swap into Bitcoin Cash'}`,
+      ),
       h('span', { class: 'row-state' }, state.label),
     ),
   ];
-  if (state.kind === 'refundable') {
+  if (actionable) {
     cells.push(
       h(
         'button',
@@ -540,7 +555,9 @@ function refundRow(
           onclick: async () => {
             result.textContent = 'Check your wallet…';
             try {
-              const hash = await sendWithWallet(provider, refundCall(swap));
+              const call =
+                kind === 'refund' ? refundCall(swap) : claimCall(swap, root);
+              const hash = await sendWithWallet(provider, call);
               result.textContent = `Sent. Transaction: ${hash}. It can take a minute to confirm.`;
             } catch (error) {
               result.textContent =
@@ -548,7 +565,9 @@ function refundRow(
             }
           },
         },
-        'Send the refund with my wallet',
+        kind === 'refund'
+          ? 'Send the refund with my wallet'
+          : 'Claim my funds with my wallet',
       ),
       result,
     );
@@ -570,38 +589,50 @@ async function recoverWithWallet() {
   try {
     const { owner, signature } = await signRecoveryKey(provider);
     walletButton.textContent = 'Scanning…';
-    const result = await scanEvmSignature({
-      signature,
+    const root = deriveRecoveryRoot(signature);
+    const result = await scanWalletSwaps({
+      root,
       owner,
       chains: walletRecoveryChains(),
-      gap: 20,
       concurrency: SCAN_CONCURRENCY,
       readLock: politeLockReader(),
       onProgress: (progress) => {
         walletButton.textContent = `Scanning… ${progress.scanned} checked, ${progress.found} found`;
       },
     });
-    const open = result.swaps.filter((swap) => swap.status === 'locked');
+    const total = result.forward.length + result.reverse.length;
+    const openRefunds = result.forward.filter(
+      (swap) => swap.status === 'locked',
+    );
+    const openClaims = result.reverse.filter(
+      (swap) => swap.status === 'locked',
+    );
+    const open = openRefunds.length + openClaims.length;
     if (result.errors.length > 0) {
       setWalletStatus(
         `Some chains could not be read: ${result.errors.map((item) => item.chain).join(', ')}.`,
       );
-    } else if (result.swaps.length === 0) {
+    } else if (total === 0) {
       setWalletStatus('No Ferry locks were found for this wallet.');
     } else {
       setWalletStatus('');
     }
-    if (result.swaps.length > 0) {
+    if (total > 0) {
       walletResults.replaceChildren(
-        open.length > 0
+        open > 0
           ? h(
               'div',
               {},
-              h('h4', {}, `Needs your action (${open.length})`),
+              h('h4', {}, `Needs your action (${open})`),
               h(
                 'ul',
                 { class: 'rows' },
-                ...open.map((swap) => refundRow(swap, provider)),
+                ...openClaims.map((swap) =>
+                  swapRow(swap, provider, 'claim', root),
+                ),
+                ...openRefunds.map((swap) =>
+                  swapRow(swap, provider, 'refund', root),
+                ),
               ),
             )
           : h(

@@ -1,10 +1,22 @@
-import { EVM_RECOVERY_KEY_TYPED_DATA } from '@ferry/core';
+import {
+  deriveRecoveryRoot,
+  EVM_RECOVERY_KEY_TYPED_DATA,
+  evmLockId,
+  swapHashLockAt,
+  swapSecretAt,
+  type Hex32,
+} from '@ferry/core';
+import type { LockReader } from '@ferry/recover-cli/wallet-scan';
 import { privateKeyToAccount } from 'viem/accounts';
 import { recoverTypedDataAddress } from 'viem';
 import { describe, expect, it } from 'vitest';
 import type { Eip1193 } from '../src/ports.js';
 import {
+  claimCall,
   politeLockReader,
+  reverseState,
+  scanWalletSwaps,
+  SOLVER_EVM_ADDRESSES,
   refundCall,
   signRecoveryKey,
   swapState,
@@ -115,6 +127,101 @@ describe('politeLockReader', () => {
     }, [1, 1]);
     await expect(read({} as Parameters<typeof read>[0])).rejects.toThrow(
       'down',
+    );
+  });
+});
+
+describe('reverse swaps: the solver locks for you, you claim', () => {
+  const root = deriveRecoveryRoot(`0x${'11'.repeat(65)}`);
+  const user = account.address;
+
+  /** A fake chain: which (owner, hash lock) pairs exist and their state. */
+  function chainWith(
+    locks: { owner: string; index: number; status: 'locked' | 'claimed' }[],
+  ) {
+    const known = new Map(
+      locks.map((l) => [
+        evmLockId(l.owner, swapHashLockAt(root, l.index)),
+        l.status,
+      ]),
+    );
+    const reads: string[] = [];
+    const readLock: LockReader = async ({ lockId }) => {
+      reads.push(lockId);
+      const status = known.get(lockId as Hex32);
+      return status
+        ? { status, evmDeadline: 2_000_000_000n }
+        : { status: 'none' as const };
+    };
+    return { readLock, reads };
+  }
+
+  const chains = [
+    {
+      chainId: 8453,
+      name: 'Base',
+      rpcUrls: ['x'],
+      htlcAddresses: [swap.htlcAddress],
+    },
+  ];
+
+  it('finds the solver locks made for the wallet, and the wallet`s own locks', async () => {
+    const { readLock } = chainWith([
+      { owner: user, index: 0, status: 'locked' },
+      { owner: SOLVER_EVM_ADDRESSES[0]!, index: 1, status: 'locked' },
+    ]);
+    const result = await scanWalletSwaps({
+      root,
+      owner: user,
+      chains,
+      readLock,
+    });
+    expect(result.forward.map((s) => s.index)).toEqual([0]);
+    expect(result.reverse.map((s) => s.index)).toEqual([1]);
+  });
+
+  it('does not stop early when many swaps of the other kind come first', async () => {
+    const forward = Array.from({ length: 30 }, (_, index) => ({
+      owner: user,
+      index,
+      status: 'claimed' as const,
+    }));
+    const { readLock } = chainWith([
+      ...forward,
+      { owner: SOLVER_EVM_ADDRESSES[0]!, index: 30, status: 'locked' },
+    ]);
+    const result = await scanWalletSwaps({
+      root,
+      owner: user,
+      chains,
+      readLock,
+    });
+    expect(result.forward).toHaveLength(30);
+    expect(result.reverse.map((s) => s.index)).toEqual([30]);
+  });
+
+  it('builds the claim with the secret for that index, and refuses a mismatch', () => {
+    const found = {
+      ...swap,
+      index: 3,
+      hashLock: swapHashLockAt(root, 3),
+      lockId: evmLockId(SOLVER_EVM_ADDRESSES[0]!, swapHashLockAt(root, 3)),
+    };
+    const call = claimCall(found as never, root);
+    expect(call.to).toBe(swap.htlcAddress);
+    expect(call.data).toContain(swapSecretAt(root, 3).slice(2));
+    expect(() =>
+      claimCall({ ...found, hashLock: swapHashLockAt(root, 4) } as never, root),
+    ).toThrow(/does not match/);
+  });
+
+  it('says what can be done with a solver lock', () => {
+    expect(reverseState({ ...swap, status: 'locked' }, 0).kind).toBe(
+      'claimable',
+    );
+    expect(reverseState({ ...swap, status: 'claimed' }, 0).kind).toBe('done');
+    expect(reverseState({ ...swap, status: 'refunded' }, 0).label).toMatch(
+      /taken back|refunded/i,
     );
   });
 });
