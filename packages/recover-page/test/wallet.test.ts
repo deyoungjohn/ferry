@@ -233,12 +233,17 @@ describe('choosing another wallet', () => {
     const wallet = {
       async request(call: { method: string; params?: unknown }) {
         requests.push(call);
-        if (call.method === 'wallet_requestPermissions') return [];
+        if (
+          call.method === 'wallet_requestPermissions' ||
+          call.method === 'wallet_revokePermissions'
+        )
+          return null;
         return fakeWallet().request(call as never);
       },
     } as Eip1193;
     await signRecoveryKey(wallet, { chooseAccount: true });
     expect(requests.map((r) => r.method)).toEqual([
+      'wallet_revokePermissions',
       'wallet_requestPermissions',
       'eth_requestAccounts',
       'eth_signTypedData_v4',
@@ -258,13 +263,19 @@ describe('choosing another wallet', () => {
     expect(requests.map((r) => r.method)).not.toContain(
       'wallet_requestPermissions',
     );
+    expect(requests.map((r) => r.method)).not.toContain(
+      'wallet_revokePermissions',
+    );
   });
 
-  it('carries on with the current account when the wallet has no chooser', async () => {
+  it('disconnects first, and carries on when the wallet cannot revoke or choose', async () => {
     const base = fakeWallet();
     const wallet = {
       request: async (call: { method: string }) => {
-        if (call.method === 'wallet_requestPermissions')
+        if (
+          call.method === 'wallet_requestPermissions' ||
+          call.method === 'wallet_revokePermissions'
+        )
           throw Object.assign(new Error('not supported'), { code: -32601 });
         return base.request(call as never);
       },

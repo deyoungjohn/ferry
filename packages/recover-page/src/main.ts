@@ -592,11 +592,19 @@ const walletSwitch = h(
 const shortAddress = (address: string) =>
   `${address.slice(0, 6)}…${address.slice(-4)}`;
 
+let lastOwner: string | null = null;
+
 async function recoverWithWallet(
   pick: { wallet?: FoundWallet; switching?: boolean } = {},
 ) {
   walletResults.replaceChildren();
   walletChooser.replaceChildren();
+  if (pick.switching && !pick.wallet) {
+    // Forget the last wallet completely: what was found, which address, and what it signed. The
+    // recovery key is only ever held while a scan runs and is not kept anywhere.
+    setWalletStatus('');
+    walletSwitch.setAttribute('hidden', 'true');
+  }
   const wallets = pick.wallet ? [pick.wallet] : await discoverWallets();
   if (wallets.length === 0) {
     setWalletStatus(
@@ -632,7 +640,16 @@ async function recoverWithWallet(
     const { owner, signature } = await signRecoveryKey(provider, {
       chooseAccount: pick.switching === true,
     });
-    setWalletStatus(`Scanning swaps for ${shortAddress(owner)}…`);
+    const same =
+      pick.switching === true &&
+      lastOwner !== null &&
+      lastOwner.toLowerCase() === owner.toLowerCase();
+    lastOwner = owner;
+    const sameNote =
+      ' Your wallet gave the same account as before. To use another, switch to it inside your wallet (or disconnect this page in its connected-sites settings), then press the button again.';
+    setWalletStatus(
+      `Scanning swaps for ${shortAddress(owner)}…${same ? sameNote : ''}`,
+    );
     walletButton.textContent = 'Scanning…';
     const root = deriveRecoveryRoot(signature);
     const result = await scanWalletSwaps({
@@ -658,9 +675,13 @@ async function recoverWithWallet(
         `Some chains could not be read: ${result.errors.map((item) => item.chain).join(', ')}. The free public servers may be busy: press Recover with wallet again in a minute.`,
       );
     } else if (total === 0) {
-      setWalletStatus('No Ferry locks were found for this wallet.');
+      setWalletStatus(
+        `No Ferry locks were found for ${shortAddress(owner)}.${same ? sameNote : ''}`,
+      );
     } else {
-      setWalletStatus(`Swaps found for ${shortAddress(owner)}.`);
+      setWalletStatus(
+        `Swaps found for ${shortAddress(owner)}.${same ? sameNote : ''}`,
+      );
     }
     if (total > 0) {
       walletResults.replaceChildren(

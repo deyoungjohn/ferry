@@ -28,7 +28,7 @@ node packages/recover-cli/dist/cli.js ferry-<orderId>.json --rpc <evm-rpc-url>
 
 ### Check your copy
 
-The page is identical in every build, so you can check any copy you were given, from a website, a download or an IPFS gateway. Its SHA-256 is `c7f6c331306f5216147611c6f2d7991365fcba16ae1e1b690236a9b8d1dec1e1`, and its IPFS content address (CIDv1, default chunking) is `bafybeief7kymfldbv4z42brq5oumeosn2mrivivxwv4nqbaa4mu5suqxay`. To check it, run `sha256sum recover.html`. To rebuild it yourself, run `pnpm --filter @ferry/recover-page check`, which fails if the file in the repository differs from a fresh build. The page only reads public chain servers, so it works from any address, including an IPFS gateway.
+The page is identical in every build, so you can check any copy you were given, from a website, a download or an IPFS gateway. Its SHA-256 is `66a00384612c6441ba861a393fd4571e4294fe5f82b693d477aeb1681fe8ffc2`, and its IPFS content address (CIDv1, default chunking) is `bafybeiajzhjyghra3x4m6bq6bbjxgpjpwjlgegu5bya6bmizoyrbwtp5iu`. To check it, run `sha256sum recover.html`. To rebuild it yourself, run `pnpm --filter @ferry/recover-page check`, which fails if the file in the repository differs from a fresh build. The page only reads public chain servers, so it works from any address, including an IPFS gateway.
 
 ## What can and cannot go wrong
 

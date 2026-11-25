@@ -76,9 +76,18 @@ export async function signRecoveryKey(
   options: { chooseAccount?: boolean } = {},
 ): Promise<{ owner: `0x${string}`; signature: `0x${string}` }> {
   if (options.chooseAccount) {
-    // A wallet that is already connected hands back its account without asking. This asks it to
-    // show its account chooser. A wallet without the call carries on with its current account;
+    // A wallet that is already connected hands back its account without asking. So this first
+    // takes this page's permission away (a real disconnect), then asks for it again with the
+    // wallet's own account chooser. Wallets without these calls keep their current account. A wallet without the call carries on with its current account;
     // closing the chooser stops here.
+    try {
+      await provider.request({
+        method: 'wallet_revokePermissions',
+        params: [{ eth_accounts: {} }],
+      });
+    } catch {
+      // Not every wallet can revoke; the next call still asks.
+    }
     try {
       await provider.request({
         method: 'wallet_requestPermissions',
