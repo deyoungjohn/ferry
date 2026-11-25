@@ -328,3 +328,16 @@ details.servers {
 [hidden] {
   display: none !important;
 }
+
+.chooser {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.chooser:empty {
+  display: none;
+}
+.card.wallet button.secondary {
+  margin-top: 8px;
+}

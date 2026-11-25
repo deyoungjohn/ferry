@@ -73,7 +73,23 @@ export function walletRecoveryChains(): WalletChain[] {
  */
 export async function signRecoveryKey(
   provider: Eip1193,
+  options: { chooseAccount?: boolean } = {},
 ): Promise<{ owner: `0x${string}`; signature: `0x${string}` }> {
+  if (options.chooseAccount) {
+    // A wallet that is already connected hands back its account without asking. This asks it to
+    // show its account chooser. A wallet without the call carries on with its current account;
+    // closing the chooser stops here.
+    try {
+      await provider.request({
+        method: 'wallet_requestPermissions',
+        params: [{ eth_accounts: {} }],
+      });
+    } catch (error) {
+      const code = (error as { code?: number }).code;
+      if (code === 4001 || /reject|denied|cancel/i.test(String(error)))
+        throw error;
+    }
+  }
   const accounts = (await provider.request({
     method: 'eth_requestAccounts',
   })) as string[];
@@ -356,4 +372,44 @@ export function reverseState(
       ? 'Claim is available now, before the solver takes it back'
       : 'Claim is available',
   };
+}
+
+export interface FoundWallet {
+  name: string;
+  provider: Eip1193;
+}
+
+/**
+ * Every browser wallet that announces itself (EIP-6963), so the person can choose between several
+ * installed wallets; the single injected one when none announces.
+ */
+export async function discoverWallets(
+  options: {
+    target?: EventTarget;
+    waitMs?: number;
+    injected?: Eip1193 | undefined;
+  } = {},
+): Promise<FoundWallet[]> {
+  const target = options.target ?? window;
+  const found = new Map<string, FoundWallet>();
+  const onAnnounce = (event: Event) => {
+    const detail = (event as CustomEvent).detail as
+      | { info?: { uuid?: string; name?: string }; provider?: Eip1193 }
+      | undefined;
+    if (!detail?.provider || !detail.info?.name) return;
+    const key = detail.info.uuid ?? detail.info.name;
+    if (!found.has(key))
+      found.set(key, { name: detail.info.name, provider: detail.provider });
+  };
+  target.addEventListener('eip6963:announceProvider', onAnnounce);
+  target.dispatchEvent(new Event('eip6963:requestProvider'));
+  await sleep(options.waitMs ?? 250);
+  target.removeEventListener('eip6963:announceProvider', onAnnounce);
+  if (found.size > 0) return [...found.values()];
+  const injected =
+    options.injected ??
+    (typeof window === 'undefined'
+      ? undefined
+      : (window as unknown as { ethereum?: Eip1193 }).ethereum);
+  return injected ? [{ name: 'Browser wallet', provider: injected }] : [];
 }

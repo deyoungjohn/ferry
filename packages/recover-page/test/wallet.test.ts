@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import type { Eip1193 } from '../src/ports.js';
 import {
   claimCall,
+  discoverWallets,
   politeLockReader,
   reverseState,
   scanWalletSwaps,
@@ -223,5 +224,86 @@ describe('reverse swaps: the solver locks for you, you claim', () => {
     expect(reverseState({ ...swap, status: 'refunded' }, 0).label).toMatch(
       /taken back|refunded/i,
     );
+  });
+});
+
+describe('choosing another wallet', () => {
+  it('asks the wallet to show its account chooser when told to', async () => {
+    const requests: { method: string }[] = [];
+    const wallet = {
+      async request(call: { method: string; params?: unknown }) {
+        requests.push(call);
+        if (call.method === 'wallet_requestPermissions') return [];
+        return fakeWallet().request(call as never);
+      },
+    } as Eip1193;
+    await signRecoveryKey(wallet, { chooseAccount: true });
+    expect(requests.map((r) => r.method)).toEqual([
+      'wallet_requestPermissions',
+      'eth_requestAccounts',
+      'eth_signTypedData_v4',
+    ]);
+  });
+
+  it('does not ask for the chooser the first time', async () => {
+    const requests: { method: string }[] = [];
+    const base = fakeWallet();
+    const wallet = {
+      request: async (call: { method: string }) => {
+        requests.push(call);
+        return base.request(call as never);
+      },
+    } as Eip1193;
+    await signRecoveryKey(wallet);
+    expect(requests.map((r) => r.method)).not.toContain(
+      'wallet_requestPermissions',
+    );
+  });
+
+  it('carries on with the current account when the wallet has no chooser', async () => {
+    const base = fakeWallet();
+    const wallet = {
+      request: async (call: { method: string }) => {
+        if (call.method === 'wallet_requestPermissions')
+          throw Object.assign(new Error('not supported'), { code: -32601 });
+        return base.request(call as never);
+      },
+    } as Eip1193;
+    const { owner } = await signRecoveryKey(wallet, { chooseAccount: true });
+    expect(owner).toBe(account.address);
+  });
+
+  it('stops when the person closes the chooser', async () => {
+    const wallet = {
+      request: async () => {
+        throw Object.assign(new Error('User rejected'), { code: 4001 });
+      },
+    } as Eip1193;
+    await expect(
+      signRecoveryKey(wallet, { chooseAccount: true }),
+    ).rejects.toThrow(/rejected/i);
+  });
+
+  it('lists every wallet that announces itself, and falls back to the injected one', async () => {
+    const announced = [
+      { info: { uuid: '1', name: 'Alpha', icon: '', rdns: 'a' }, provider: {} },
+      { info: { uuid: '2', name: 'Beta', icon: '', rdns: 'b' }, provider: {} },
+      { info: { uuid: '1', name: 'Alpha', icon: '', rdns: 'a' }, provider: {} },
+    ];
+    const target = new EventTarget();
+    target.addEventListener('eip6963:requestProvider', () => {
+      for (const detail of announced)
+        target.dispatchEvent(
+          new CustomEvent('eip6963:announceProvider', { detail }),
+        );
+    });
+    const found = await discoverWallets({ target, waitMs: 5 });
+    expect(found.map((w) => w.name)).toEqual(['Alpha', 'Beta']);
+    const empty = await discoverWallets({
+      target: new EventTarget(),
+      waitMs: 5,
+      injected: {} as Eip1193,
+    });
+    expect(empty.map((w) => w.name)).toEqual(['Browser wallet']);
   });
 });

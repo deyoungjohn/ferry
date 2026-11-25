@@ -9,6 +9,8 @@ import {
 } from './ports.js';
 import {
   claimCall,
+  discoverWallets,
+  type FoundWallet,
   politeLockReader,
   reverseState,
   scanWalletSwaps,
@@ -575,19 +577,62 @@ function swapRow(
   return h('li', { class: 'row' }, ...cells);
 }
 
-async function recoverWithWallet() {
+const walletChooser = h('div', { class: 'chooser' });
+const walletSwitch = h(
+  'button',
+  {
+    type: 'button',
+    class: 'secondary',
+    hidden: 'true',
+    onclick: () => void recoverWithWallet({ switching: true }),
+  },
+  'Use a different wallet or account',
+);
+
+const shortAddress = (address: string) =>
+  `${address.slice(0, 6)}…${address.slice(-4)}`;
+
+async function recoverWithWallet(
+  pick: { wallet?: FoundWallet; switching?: boolean } = {},
+) {
   walletResults.replaceChildren();
-  const provider = (window as unknown as { ethereum?: Eip1193 }).ethereum;
-  if (!provider) {
+  walletChooser.replaceChildren();
+  const wallets = pick.wallet ? [pick.wallet] : await discoverWallets();
+  if (wallets.length === 0) {
     setWalletStatus(
       'No browser wallet was found. Open this page in a browser with a wallet extension, or load a recovery file below.',
     );
     return;
   }
+  if (wallets.length > 1) {
+    setWalletStatus('Choose the wallet to recover with:');
+    walletChooser.replaceChildren(
+      ...wallets.map((wallet) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary',
+            onclick: () =>
+              void recoverWithWallet({
+                wallet,
+                switching: pick.switching ?? false,
+              }),
+          },
+          wallet.name,
+        ),
+      ),
+    );
+    return;
+  }
+  const provider = wallets[0]!.provider;
   walletButton.setAttribute('disabled', 'true');
   setWalletStatus('Sign the Ferry recovery message in your wallet…');
   try {
-    const { owner, signature } = await signRecoveryKey(provider);
+    const { owner, signature } = await signRecoveryKey(provider, {
+      chooseAccount: pick.switching === true,
+    });
+    setWalletStatus(`Scanning swaps for ${shortAddress(owner)}…`);
     walletButton.textContent = 'Scanning…';
     const root = deriveRecoveryRoot(signature);
     const result = await scanWalletSwaps({
@@ -610,12 +655,12 @@ async function recoverWithWallet() {
     const open = openRefunds.length + openClaims.length;
     if (result.errors.length > 0) {
       setWalletStatus(
-        `Some chains could not be read: ${result.errors.map((item) => item.chain).join(', ')}.`,
+        `Some chains could not be read: ${result.errors.map((item) => item.chain).join(', ')}. The free public servers may be busy: press Recover with wallet again in a minute.`,
       );
     } else if (total === 0) {
       setWalletStatus('No Ferry locks were found for this wallet.');
     } else {
-      setWalletStatus('');
+      setWalletStatus(`Swaps found for ${shortAddress(owner)}.`);
     }
     if (total > 0) {
       walletResults.replaceChildren(
@@ -651,6 +696,7 @@ async function recoverWithWallet() {
   } finally {
     walletButton.removeAttribute('disabled');
     walletButton.textContent = 'Recover with wallet';
+    walletSwitch.removeAttribute('hidden');
   }
 }
 
@@ -696,7 +742,9 @@ root.append(
       'Sign one fixed message with your EVM wallet. Ferry derives the swap secrets locally and scans every chain; the signature cannot move funds.',
     ),
     walletButton,
+    walletSwitch,
     walletStatus,
+    walletChooser,
     walletResults,
   ),
   h(
