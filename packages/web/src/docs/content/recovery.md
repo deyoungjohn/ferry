@@ -26,6 +26,10 @@ pnpm --filter @ferry/recover-cli build
 node packages/recover-cli/dist/cli.js ferry-<orderId>.json --rpc <evm-rpc-url>
 ```
 
+### Check your copy
+
+The page is identical in every build, so you can check any copy you were given, from a website, a download or an IPFS gateway. Its SHA-256 is `5bc8c7e26e620f94c5b8e9f0304323a56d0f0206f9febac5d3733a29de3aa836`, and its IPFS content address (CIDv1, default chunking) is `bafybeid2ofqtywbpwv37iovb63zwetbw4jt2276a2jvqax7xiocfozmjve`. To check it, run `sha256sum recover.html`. To rebuild it yourself, run `pnpm --filter @ferry/recover-page check`, which fails if the file in the repository differs from a fresh build. The page only reads public chain servers, so it works from any address, including an IPFS gateway.
+
 ## What can and cannot go wrong
 
 - Funds sit only in the two contracts. Neither has an owner who could move them.
