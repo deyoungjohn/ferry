@@ -787,7 +787,24 @@ async function recoverWithWallet(
 // ---- Recover from your Bitcoin Cash wallet: find the locks it made that were never paid out ----
 
 const bchStatus = h('p', { class: 'status', role: 'status' });
-const bchPairingBox = h('div', { class: 'pairing' });
+/** The pairing window. Escape, a click outside it or Cancel ends the pairing. */
+const bchDialog = h('dialog', {
+  class: 'pairing',
+  'aria-labelledby': 'pairing-title',
+  oncancel: (event: Event) => {
+    event.preventDefault();
+    void resetBch();
+  },
+  onclick: (event: Event) => {
+    // Only the backdrop reports the dialog itself as the target: its content fills it.
+    if (event.target === bchDialog) void resetBch();
+  },
+});
+
+function closePairing() {
+  if (bchDialog.open) bchDialog.close();
+  bchDialog.replaceChildren();
+}
 const bchResults = h('div', { 'data-testid': 'bch-wallet-results' });
 const bchAddresses = pasteInput({
   id: 'bch-addresses',
@@ -828,7 +845,7 @@ async function resetBch() {
   bchRun += 1;
   const open = pairing;
   pairing = null;
-  bchPairingBox.replaceChildren();
+  closePairing();
   bchResults.replaceChildren();
   bchStatus.textContent = '';
   bchConnect.removeAttribute('disabled');
@@ -932,36 +949,42 @@ async function scanByWallet() {
   try {
     const current = startWizardPairing();
     pairing = current;
-    bchPairingBox.replaceChildren(
-      h('img', {
-        class: 'qr',
-        src: current.qrImage,
-        alt: 'WizardConnect pairing code',
-      }),
+    bchDialog.replaceChildren(
       h(
         'div',
-        {},
+        { class: 'pairing-body' },
+        h('h2', { id: 'pairing-title' }, 'Connect your Bitcoin Cash wallet'),
         h(
           'p',
           { class: 'muted' },
-          'Scan this code with your Bitcoin Cash wallet (Paytaca or Selene). This page only reads the wallet addresses and never asks it to sign.',
+          'Scan this code with Paytaca or Selene. This page only reads the wallet addresses and never asks it to sign.',
         ),
-        copyButton('Copy pairing link', current.uri),
+        h('img', {
+          class: 'qr',
+          src: current.qrImage,
+          alt: 'WizardConnect pairing code',
+        }),
+        h('p', { class: 'status', role: 'status' }, 'Waiting for your wallet…'),
         h(
-          'button',
-          {
-            type: 'button',
-            class: 'secondary',
-            onclick: () => void resetBch(),
-          },
-          'Cancel',
+          'div',
+          { class: 'pairing-actions' },
+          copyButton('Copy pairing link', current.uri),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'secondary',
+              onclick: () => void resetBch(),
+            },
+            'Cancel',
+          ),
         ),
       ),
     );
-    bchStatus.textContent = 'Waiting for your wallet…';
+    bchDialog.showModal();
     const wallet = await current.ready;
     if (run !== bchRun) return;
-    bchPairingBox.replaceChildren();
+    closePairing();
     // Read the keys now, so one pasted while pairing counts.
     const roots = bchRoots();
     if (!roots) return;
@@ -980,7 +1003,7 @@ async function scanByWallet() {
     });
   } catch (error) {
     if (run === bchRun) {
-      bchPairingBox.replaceChildren();
+      closePairing();
       bchStatus.textContent =
         error instanceof Error ? error.message : String(error);
     }
@@ -1191,7 +1214,7 @@ root.append(
         'Finds Ferry locks your Bitcoin Cash wallet made that were never paid out, and refunds them after their refund height. Pairs over WizardConnect and only reads addresses. No EVM wallet is needed.',
       ),
       bchConnect,
-      bchPairingBox,
+      bchDialog,
       h(
         'div',
         { class: 'more' },

@@ -267,25 +267,43 @@ details.servers {
   gap: 6px;
   margin-top: 8px;
 }
-.chooser:empty,
-.pairing:empty {
+.chooser:empty {
   display: none;
 }
-.pairing {
+dialog.pairing {
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--lime) 30%, transparent);
+  border-radius: 22px;
+  background: var(--surface);
+  color: var(--fg);
+}
+dialog.pairing::backdrop {
+  background: rgb(0 0 0 / 70%);
+}
+.pairing-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 20px 20px 18px;
+  text-align: center;
+}
+.pairing-body .status {
+  margin: 10px 0 12px;
+}
+.pairing-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 16px;
-  margin-top: 12px;
-}
-.pairing > div {
-  flex: 1 1 260px;
+  justify-content: center;
+  gap: 6px;
 }
 .qr {
-  width: 200px;
-  height: 200px;
+  width: min(264px, 100%);
+  height: auto;
+  aspect-ratio: 1;
   background: #fff;
-  border-radius: 12px;
+  border-radius: 14px;
   image-rendering: pixelated;
 }
 .rows {
