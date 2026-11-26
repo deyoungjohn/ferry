@@ -38,7 +38,7 @@ With none of these it still lists your open locks, with their amount and refund 
 
 ### Check your copy
 
-The page is identical in every build, so you can check any copy you were given, from a website, a download or an IPFS gateway. Its SHA-256 is `60802c080797065c618b2aa1e2cfe9789e528dda235cc3d011a05e6787b1e221`, and its IPFS content address (CIDv1, default chunking) is `bafybeihnjcx3zhklatdy2rxdnauzjgeoqg7skhghbtwcysoayj53vj5wde`. To check it, run `sha256sum recover.html`. To rebuild it yourself, run `pnpm --filter @ferry/recover-page check`, which fails if the file in the repository differs from a fresh build. The page only reads public chain servers, so it works from any address, including an IPFS gateway.
+The page is identical in every build, so you can check any copy you were given, from a website, a download or an IPFS gateway. Its SHA-256 is `75564d7bc6fde46dbd5d2f206cefbedf24df217a81dbc231811b5568fae12d3b`, and its IPFS content address (CIDv1, default chunking) is `bafybeihnclfyrjsjpzhy7d2usrqxxl2gqy5wf7arstsgy5vsxftllq6imi`. To check it, run `sha256sum recover.html`. To rebuild it yourself, run `pnpm --filter @ferry/recover-page check`, which fails if the file in the repository differs from a fresh build. The page only reads public chain servers, so it works from any address, including an IPFS gateway.
 
 ## What can and cannot go wrong
 

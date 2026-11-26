@@ -88,13 +88,46 @@ const outputHeading = h(
   'What you can do now',
 );
 const output = h('div', { id: 'output', 'aria-live': 'polite' });
-const fileText = h('textarea', {
-  id: 'file-text',
-  rows: '6',
-  placeholder: '{"version": 1, "orderId": "0x...", ...}',
-  'aria-label': 'Recovery file contents',
-  oninput: () => syncLoadButton(),
-});
+/**
+ * A one-line input that takes pasted text with several lines (a whole key file, a list of
+ * addresses, formatted JSON): a one-line field would glue the lines together, so line breaks
+ * become spaces.
+ */
+function pasteInput(
+  props: Record<string, unknown>,
+  onChange: () => void = () => undefined,
+): HTMLInputElement {
+  return h('input', {
+    type: 'text',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    ...props,
+    oninput: () => onChange(),
+    onpaste: (event: Event) => {
+      const text = (event as ClipboardEvent).clipboardData?.getData('text');
+      if (text === undefined || !/[\r\n]/.test(text)) return;
+      event.preventDefault();
+      const input = event.target as HTMLInputElement;
+      input.setRangeText(
+        text.replace(/\s*[\r\n]+\s*/g, ' ').trim(),
+        input.selectionStart ?? input.value.length,
+        input.selectionEnd ?? input.value.length,
+        'end',
+      );
+      onChange();
+    },
+  });
+}
+
+const fileText = pasteInput(
+  {
+    id: 'file-text',
+    placeholder:
+      'Or paste recovery file JSON: {"version": 1, "orderId": "0x..."}',
+    'aria-label': 'Recovery file contents',
+  },
+  () => syncLoadButton(),
+);
 const evmEndpoint = h('input', {
   id: 'evm-endpoint',
   type: 'url',
@@ -756,19 +789,15 @@ async function recoverWithWallet(
 const bchStatus = h('p', { class: 'status', role: 'status' });
 const bchPairingBox = h('div', { class: 'pairing' });
 const bchResults = h('div', { 'data-testid': 'bch-wallet-results' });
-const bchAddresses = h('textarea', {
+const bchAddresses = pasteInput({
   id: 'bch-addresses',
-  rows: '3',
-  placeholder: 'bitcoincash:… one address per line',
+  placeholder: 'bitcoincash:… (separate several with spaces or commas)',
   'aria-label': 'Bitcoin Cash addresses',
 });
-const bchRescueKey = h('textarea', {
+const bchRescueKey = pasteInput({
   id: 'bch-rescue-key',
-  rows: '2',
   placeholder: '0x… or the contents of ferry-rescue-key.txt',
   'aria-label': 'Rescue key',
-  autocomplete: 'off',
-  spellcheck: 'false',
 });
 const bchRescueFile = h('input', {
   id: 'bch-rescue-file',
@@ -783,12 +812,12 @@ const bchRescueFile = h('input', {
 const bchConnect = h(
   'button',
   { type: 'button', class: 'outline', onclick: () => void scanByWallet() },
-  'Connect with WizardConnect',
+  'Scan Bitcoin Cash wallet',
 );
 const bchPasteScan = h(
   'button',
   { type: 'button', class: 'outline', onclick: () => void scanByPaste() },
-  'Scan these addresses',
+  'Scan addresses',
 );
 
 let pairing: WizardPairing | null = null;
@@ -1159,29 +1188,32 @@ root.append(
       h(
         'p',
         { class: 'muted' },
-        'Finds Ferry locks your Bitcoin Cash wallet made that were never paid out, and refunds them after their refund height. Connect the wallet so the page reads its addresses itself, or paste the addresses the swaps were paid from. No EVM wallet is needed.',
-      ),
-      h(
-        'label',
-        { class: 'paste-label', for: 'bch-rescue-key' },
-        'Rescue key (if you swapped without an EVM wallet):',
-      ),
-      bchRescueKey,
-      bchRescueFile,
-      h(
-        'p',
-        { class: 'muted' },
-        'It stays in this page and is never sent or stored. If you swapped with an EVM wallet, press "Recover with wallet" above instead. With neither, the scan still lists your open locks.',
+        'Finds Ferry locks your Bitcoin Cash wallet made that were never paid out, and refunds them after their refund height. Pairs over WizardConnect and only reads addresses. No EVM wallet is needed.',
       ),
       bchConnect,
       bchPairingBox,
       h(
-        'label',
-        { class: 'paste-label', for: 'bch-addresses' },
-        'Or paste Bitcoin Cash addresses:',
+        'details',
+        { class: 'more' },
+        h('summary', {}, 'Rescue key, or scan pasted addresses'),
+        h(
+          'label',
+          { for: 'bch-rescue-key' },
+          'Rescue key, if you swapped without an EVM wallet (never sent or stored)',
+        ),
+        h('div', { class: 'field' }, bchRescueKey, bchRescueFile),
+        h(
+          'label',
+          { for: 'bch-addresses' },
+          'Addresses the swaps were paid from',
+        ),
+        h('div', { class: 'field' }, bchAddresses, bchPasteScan),
+        h(
+          'p',
+          { class: 'muted' },
+          'With an EVM wallet, press "Recover with wallet" first. With no key, the scan still lists your open locks.',
+        ),
       ),
-      bchAddresses,
-      bchPasteScan,
       bchStatus,
       bchResults,
     ),
@@ -1191,13 +1223,7 @@ root.append(
     { class: 'card' },
     h('h2', {}, 'Load Recovery File'),
     dropzone,
-    h(
-      'label',
-      { class: 'paste-label', for: 'file-text' },
-      'Or paste recovery file JSON:',
-    ),
-    fileText,
-    loadButton,
+    h('div', { class: 'field' }, fileText, loadButton),
   ),
   h(
     'details',
