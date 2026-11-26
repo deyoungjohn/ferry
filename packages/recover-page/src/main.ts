@@ -1193,9 +1193,13 @@ root.append(
       bchConnect,
       bchPairingBox,
       h(
-        'details',
+        'div',
         { class: 'more' },
-        h('summary', {}, 'Rescue key, or scan pasted addresses'),
+        h(
+          'p',
+          { class: 'muted more-title' },
+          'Rescue key, or scan pasted addresses',
+        ),
         h(
           'label',
           { for: 'bch-rescue-key' },

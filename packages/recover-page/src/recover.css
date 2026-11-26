@@ -233,14 +233,14 @@ summary {
   cursor: pointer;
   font-size: 13px;
 }
-details.more {
+.more {
   margin-top: 12px;
 }
-details.more > summary {
-  color: var(--muted);
-}
-details.more > .muted {
+.more > .muted {
   margin: 8px 0 0;
+}
+.more > .more-title {
+  margin: 0;
 }
 details.servers {
   padding: 12px 24px;
