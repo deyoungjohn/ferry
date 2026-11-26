@@ -20,6 +20,7 @@ import {
   SOLVER_EVM_ADDRESSES,
   refundCall,
   signRecoveryKey,
+  solverLockState,
   swapState,
   walletRecoveryChains,
 } from '../src/wallet.js';
@@ -316,5 +317,41 @@ describe('choosing another wallet', () => {
       injected: {} as Eip1193,
     });
     expect(empty.map((w) => w.name)).toEqual(['Browser wallet']);
+  });
+});
+
+describe('has the solver already paid this swap?', () => {
+  const hashLock = `0x${'cd'.repeat(32)}` as const;
+  const chains = [1, 2].map((chainId) => ({
+    chainId,
+    name: `chain ${chainId}`,
+    rpcUrls: ['x'],
+    htlcAddresses: [swap.htlcAddress],
+  }));
+  const reader =
+    (byChain: Record<number, 'claimed' | 'locked' | 'none' | 'down'>) =>
+    async ({ chain, lockId }: Parameters<LockReader>[0]) => {
+      expect(lockId).toBe(evmLockId(SOLVER_EVM_ADDRESSES[0]!, hashLock));
+      const status = byChain[chain.chainId]!;
+      if (status === 'down') throw new Error('down');
+      return { status };
+    };
+
+  it('is paid when any chain shows the solver lock claimed, even with another down', async () => {
+    await expect(
+      solverLockState(hashLock, chains, reader({ 1: 'down', 2: 'claimed' })),
+    ).resolves.toBe('paid');
+  });
+
+  it('is not paid only when every chain answered and none is claimed', async () => {
+    await expect(
+      solverLockState(hashLock, chains, reader({ 1: 'none', 2: 'locked' })),
+    ).resolves.toBe('not-paid');
+  });
+
+  it('is unknown when a chain could not be read', async () => {
+    await expect(
+      solverLockState(hashLock, chains, reader({ 1: 'none', 2: 'down' })),
+    ).resolves.toBe('unknown');
   });
 });

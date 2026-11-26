@@ -106,7 +106,18 @@ export async function walkWalletAddresses(
   return used;
 }
 
-export type ScannedLockState = 'waiting' | 'refundable' | 'finished';
+export type ScannedLockState =
+  | 'waiting'
+  | 'refundable'
+  | 'finished'
+  /** The solver's EVM lock was claimed: the person was paid, so this is the solver's to take. */
+  | 'paid'
+  /** The EVM chains could not all be read, so no refund is offered. */
+  | 'unchecked';
+
+export type CounterLockCheck = (
+  hashLock: Hex32,
+) => Promise<'paid' | 'not-paid' | 'unknown'>;
 
 export interface ScannedLock {
   swap: BchWalletSwap;
@@ -203,6 +214,7 @@ async function inspectLock(
   swap: BchWalletSwap,
   source: BchSource,
   tipHeight: number,
+  counterLock: CounterLockCheck,
 ): Promise<ScannedLock> {
   const params = paramsFor(swap);
   // The current contract first, then the earlier version of it that older swaps used.
@@ -215,6 +227,10 @@ async function inspectLock(
     const rows = await source.listUnspent(scriptHashOfBytecode(bytecode));
     const row = rows[0];
     if (!row) continue;
+    // Never offer a refund before knowing the person was not paid for this swap.
+    const counter = await counterLock(swap.hashLock);
+    if (counter === 'paid') return { swap, state: 'paid', tipHeight };
+    if (counter === 'unknown') return { swap, state: 'unchecked', tipHeight };
     if (tipHeight < swap.terms.refundHeight)
       return { swap, state: 'waiting', tipHeight };
     try {
@@ -252,6 +268,7 @@ export async function scanBchLocks(input: {
   roots: readonly Hex32[];
   bytecodes: readonly string[];
   source: BchSource;
+  counterLock: CounterLockCheck;
   maxTransactions?: number;
   onProgress?: (message: string) => void;
 }): Promise<BchScanResult> {
@@ -311,7 +328,9 @@ export async function scanBchLocks(input: {
     const key = `${swap.txid}-${swap.index}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    locks.push(await inspectLock(swap, input.source, tipHeight));
+    locks.push(
+      await inspectLock(swap, input.source, tipHeight, input.counterLock),
+    );
   }
   return { locks, unmatched, truncated: all.length > max };
 }

@@ -30,6 +30,7 @@ import {
   SCAN_CONCURRENCY,
   refundCall,
   signRecoveryKey,
+  solverLockState,
   swapState,
   walletRecoveryChains,
 } from './wallet.js';
@@ -587,6 +588,15 @@ function swapRow(
       result,
     );
   }
+  if (actionable && kind === 'refund') {
+    cells.push(
+      h(
+        'p',
+        { class: 'muted' },
+        'Refund only if you never received the PUSD or MUSD for this swap.',
+      ),
+    );
+  }
   return h('li', { class: 'row' }, ...cells);
 }
 
@@ -840,8 +850,11 @@ async function runBchScan(
       say('None of these addresses has any history.');
       return;
     }
+    const readLock = politeLockReader();
+    const chains = walletRecoveryChains();
     const result = await scanBchLocks({
       roots,
+      counterLock: (hashLock) => solverLockState(hashLock, chains, readLock),
       bytecodes,
       source,
       onProgress: say,
@@ -965,7 +978,11 @@ function bchLockRow(lock: ScannedLock): HTMLElement {
         { class: 'row-state' },
         lock.state === 'waiting'
           ? `Refund at block ${height} (now ${lock.tipHeight.toLocaleString('en-US')})`
-          : 'Refund is available',
+          : lock.state === 'paid'
+            ? 'Already paid to you on the EVM chain'
+            : lock.state === 'unchecked'
+              ? 'Not checked yet'
+              : 'Refund is available',
       ),
     ),
   ];
@@ -1001,6 +1018,20 @@ function bchLockRow(lock: ScannedLock): HTMLElement {
         h('summary', {}, 'Send it yourself'),
         h('pre', { class: 'wrap' }, refund.txHex),
         copyButton('Copy transaction', refund.txHex),
+      ),
+    );
+  } else if (lock.state === 'paid') {
+    cells.push(
+      note(
+        'You were paid for this swap, so this Bitcoin Cash now belongs to the solver. There is nothing for you to refund.',
+        'warn',
+      ),
+    );
+  } else if (lock.state === 'unchecked') {
+    cells.push(
+      note(
+        'Not every EVM chain could be read, so the page cannot tell whether you were already paid. No refund is offered until it can: scan again in a minute.',
+        'warn',
       ),
     );
   } else if (lock.problem) {
@@ -1045,7 +1076,7 @@ function showBchLocks(
   const parts: Child[] = [];
   if (open.length > 0) {
     parts.push(
-      h('h4', {}, `Bitcoin Cash locks you can recover (${open.length})`),
+      h('h4', {}, `Bitcoin Cash locks still open (${open.length})`),
       h('ul', { class: 'rows' }, ...open.map(bchLockRow)),
     );
   }

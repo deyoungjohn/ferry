@@ -9,6 +9,7 @@ import {
   RECOVERY_SCAN_GAP,
   swapSecretAt,
   swapHashLockAt,
+  evmLockId,
   type Hex32,
   type LockChainStatus,
 } from '@ferry/core';
@@ -421,4 +422,36 @@ export async function discoverWallets(
       ? undefined
       : (window as unknown as { ethereum?: Eip1193 }).ethereum);
   return injected ? [{ name: 'Browser wallet', provider: injected }] : [];
+}
+
+export type CounterLockState = 'paid' | 'not-paid' | 'unknown';
+
+/**
+ * For a swap out of Bitcoin Cash: whether the solver's lock for this hash lock was claimed, which
+ * means the person was paid. "Not paid" is only said when every chain answered.
+ */
+export async function solverLockState(
+  hashLock: Hex32,
+  chains: readonly WalletChain[],
+  read: LockReader,
+): Promise<CounterLockState> {
+  const reads = SOLVER_EVM_ADDRESSES.flatMap((solver) =>
+    chains.flatMap((chain) =>
+      chain.htlcAddresses.map((htlcAddress) =>
+        read({
+          chain,
+          htlcAddress: htlcAddress as Address,
+          lockId: evmLockId(solver, hashLock) as Hex32,
+        }),
+      ),
+    ),
+  );
+  const results = await Promise.allSettled(reads);
+  if (
+    results.some(
+      (r) => r.status === 'fulfilled' && r.value?.status === 'claimed',
+    )
+  )
+    return 'paid';
+  return results.some((r) => r.status === 'rejected') ? 'unknown' : 'not-paid';
 }

@@ -129,6 +129,7 @@ describe('walking a connected wallet', () => {
 describe('scanning for locks that can be refunded', () => {
   it('builds a refund once the refund height has passed, checked in the VM', async () => {
     const result = await scanBchLocks({
+      counterLock: async () => 'not-paid' as const,
       roots: [root],
       bytecodes: [MINE],
       source: source({ tip: REFUND_HEIGHT + 1, unspent: true }),
@@ -142,6 +143,7 @@ describe('scanning for locks that can be refunded', () => {
 
   it('says to wait before the refund height, and builds nothing', async () => {
     const result = await scanBchLocks({
+      counterLock: async () => 'not-paid' as const,
       roots: [root],
       bytecodes: [MINE],
       source: source({ tip: REFUND_HEIGHT - 5, unspent: true }),
@@ -152,6 +154,7 @@ describe('scanning for locks that can be refunded', () => {
 
   it('calls a lock with nothing left on it finished', async () => {
     const result = await scanBchLocks({
+      counterLock: async () => 'not-paid' as const,
       roots: [root],
       bytecodes: [MINE],
       source: source({ tip: REFUND_HEIGHT + 1, unspent: false }),
@@ -159,8 +162,30 @@ describe('scanning for locks that can be refunded', () => {
     expect(result.locks[0]!.state).toBe('finished');
   });
 
+  for (const [answer, state] of [
+    ['paid', 'paid'],
+    ['unknown', 'unchecked'],
+  ] as const) {
+    it(`offers no refund when the solver lock reads ${answer}`, async () => {
+      const asked: string[] = [];
+      const result = await scanBchLocks({
+        counterLock: async (hashLock) => {
+          asked.push(hashLock);
+          return answer;
+        },
+        roots: [root],
+        bytecodes: [MINE],
+        source: source({ tip: REFUND_HEIGHT + 1, unspent: true }),
+      });
+      expect(asked).toEqual([swapHashLockAt(root, 3)]);
+      expect(result.locks[0]!.state).toBe(state);
+      expect(result.locks[0]!.refund).toBeUndefined();
+    });
+  }
+
   it('says when the history was too long to read in full', async () => {
     const result = await scanBchLocks({
+      counterLock: async () => 'not-paid' as const,
       roots: [root],
       bytecodes: [MINE],
       source: source({ tip: 1, unspent: false, history: 12 }),
@@ -171,6 +196,7 @@ describe('scanning for locks that can be refunded', () => {
 
   it('lists an open lock without any key, with its amount and refund block', async () => {
     const result = await scanBchLocks({
+      counterLock: async () => 'not-paid' as const,
       roots: [],
       bytecodes: [MINE],
       source: source({ tip: 10, unspent: true }),
@@ -183,6 +209,7 @@ describe('scanning for locks that can be refunded', () => {
 
   it('reports an open lock that another key does not match', async () => {
     const result = await scanBchLocks({
+      counterLock: async () => 'not-paid' as const,
       roots: [deriveRecoveryRoot(`0x${'22'.repeat(65)}`)],
       bytecodes: [MINE],
       source: source({ tip: 10, unspent: true }),
@@ -193,6 +220,7 @@ describe('scanning for locks that can be refunded', () => {
 
   it('does not list a lock that was already spent', async () => {
     const result = await scanBchLocks({
+      counterLock: async () => 'not-paid' as const,
       roots: [],
       bytecodes: [MINE],
       source: source({ tip: 10, unspent: false }),
@@ -202,6 +230,7 @@ describe('scanning for locks that can be refunded', () => {
 
   it('finds the lock with whichever of two keys made it', async () => {
     const result = await scanBchLocks({
+      counterLock: async () => 'not-paid' as const,
       roots: [deriveRecoveryRoot(`0x${'22'.repeat(65)}`), root],
       bytecodes: [MINE],
       source: source({ tip: REFUND_HEIGHT + 1, unspent: true }),

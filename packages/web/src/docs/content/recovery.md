@@ -32,13 +32,13 @@ node packages/recover-cli/dist/cli.js ferry-<orderId>.json --rpc <evm-rpc-url>
 - the signature from **Recover with wallet**, if you swapped with one;
 - or the swap's recovery file.
 
-With none of these it still lists your open locks, with their amount and refund height.
+With none of these it still lists your open locks, with their amount and refund height. Before offering a refund, the page reads the solver's lock on every EVM chain: if it was claimed, you were paid, and the Bitcoin Cash belongs to the solver. If a chain cannot be read, no refund is offered until it can.
 
 **Opened as a local file?** Browsers do not let wallet extensions run on local files unless you allow it. Use the page's web (IPFS) address, or turn on "Allow access to file URLs" for your wallet extension. Loading a recovery file works either way.
 
 ### Check your copy
 
-The page is identical in every build, so you can check any copy you were given, from a website, a download or an IPFS gateway. Its SHA-256 is `cdd6464a0159ca23be65a2039ed20009256a009356a2e381fe0cc8c78dcc5120`, and its IPFS content address (CIDv1, default chunking) is `bafybeibdgaoxh5aqw4cgjk7uqhcwqeiy4l7se3xmukuhpykojjdvh4yjae`. To check it, run `sha256sum recover.html`. To rebuild it yourself, run `pnpm --filter @ferry/recover-page check`, which fails if the file in the repository differs from a fresh build. The page only reads public chain servers, so it works from any address, including an IPFS gateway.
+The page is identical in every build, so you can check any copy you were given, from a website, a download or an IPFS gateway. Its SHA-256 is `60802c080797065c618b2aa1e2cfe9789e528dda235cc3d011a05e6787b1e221`, and its IPFS content address (CIDv1, default chunking) is `bafybeihnjcx3zhklatdy2rxdnauzjgeoqg7skhghbtwcysoayj53vj5wde`. To check it, run `sha256sum recover.html`. To rebuild it yourself, run `pnpm --filter @ferry/recover-page check`, which fails if the file in the repository differs from a fresh build. The page only reads public chain servers, so it works from any address, including an IPFS gateway.
 
 ## What can and cannot go wrong
 
