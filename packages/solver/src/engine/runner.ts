@@ -97,6 +97,8 @@ export function orderRecordToSolverOrder(
 }
 
 const STEP_TIMEOUT_MS = 45_000;
+/** How long the solver may leave a counter-claim uncollected before it is an alert. */
+const UNCOLLECTED_CLAIM_MS = 5 * 60_000;
 
 function withTimeout<T>(
   work: Promise<T>,
@@ -114,6 +116,11 @@ function withTimeout<T>(
 export const QUOTED_POLL_MS = 10_000;
 /** How often an order waiting on the person's claim is read. */
 export const WAITING_POLL_MS = 15_000;
+/** After this long waiting for the other side's claim, an order is read once a minute. */
+const LONG_WAIT_MS = 10 * 60_000;
+const LONG_WAIT_POLL_MS = 60_000;
+/** A claim seen whose secret has not appeared in 5 minutes is read this often. */
+const SECRETLESS_CLAIM_POLL_MS = 5 * 60_000;
 /** How often the refund keeper sweeps expired swaps. */
 export const KEEPER_INTERVAL_MS = 60_000;
 
@@ -510,6 +517,58 @@ export class SolverEngine {
     });
   }
 
+  /** Orders whose counter-claim was seen, and since when, until the solver sends its own claim. */
+  private readonly counterClaimSince = new Map<string, number>();
+
+  private noteCounterClaim(orderId: string): void {
+    if (!this.counterClaimSince.has(orderId)) {
+      this.counterClaimSince.set(orderId, Date.now());
+    }
+  }
+
+  /**
+   * Swaps the other side has already taken while the solver has not sent its own claim for longer
+   * than the limit. Each is money the solver loses if the refund time arrives first.
+   */
+  uncollectedClaims(
+    olderThanMs = UNCOLLECTED_CLAIM_MS,
+  ): { orderId: string; status: string; waitingSeconds: number }[] {
+    const now = Date.now();
+    const result: {
+      orderId: string;
+      status: string;
+      waitingSeconds: number;
+    }[] = [];
+    const live = new Map(
+      this.db.listNonTerminalOrders().map((order) => [order.id, order.status]),
+    );
+    for (const [orderId, status] of live) {
+      // An order already past the claim was seen before this process started.
+      if (status === 'USER_CLAIM_SEEN' || status === 'SECRET_KNOWN') {
+        this.noteCounterClaim(orderId);
+      }
+    }
+    for (const [orderId, since] of this.counterClaimSince) {
+      const status = live.get(orderId);
+      if (
+        !status ||
+        status === 'SOLVER_CLAIM_BROADCAST' ||
+        status === 'SOLVER_CLAIM_FINAL'
+      ) {
+        this.counterClaimSince.delete(orderId);
+        continue;
+      }
+      if (now - since >= olderThanMs) {
+        result.push({
+          orderId,
+          status,
+          waitingSeconds: Math.floor((now - since) / 1000),
+        });
+      }
+    }
+    return result;
+  }
+
   private applyEvent(
     solverOrder: SolverOrderRecord,
     event: SolverEvent,
@@ -555,11 +614,43 @@ export class SolverEngine {
     return nowMs - seen.since > 60_000;
   }
 
-  /** Whether an order waiting on the person is due for its next read (every 15 s). */
-  private waitingPollDue(orderId: string): boolean {
+  /**
+   * Whether this pass reads the order. One decision per order per pass: two separate checks that
+   * shared the "last read" time once stopped waiting orders from ever being read again.
+   */
+  private readDue(record: OrderRecord): boolean {
+    const stalled = this.stalled(record);
+    const waiting = record.status === 'SOLVER_LOCK_SEEN';
+    if (!waiting && !stalled) return true;
+    return this.pollDue(record.id, this.pollIntervalFor(record));
+  }
+
+  /**
+   * Every 15 s at first. A claim seen whose secret has not appeared in 5 minutes (the alert is
+   * raised by then): every 5 minutes. An order that has waited 10 minutes for the other side:
+   * once a minute, so a claim is still seen and a refund still made soon after it is due.
+   */
+  private pollIntervalFor(record: OrderRecord): number {
+    const now = Date.now();
+    const claimSince = this.counterClaimSince.get(record.id);
+    if (
+      !record.secret &&
+      claimSince !== undefined &&
+      now - claimSince >= UNCOLLECTED_CLAIM_MS
+    ) {
+      return SECRETLESS_CLAIM_POLL_MS;
+    }
+    const since = this.statusSince.get(record.id)?.since ?? now;
+    return record.status === 'SOLVER_LOCK_SEEN' && now - since >= LONG_WAIT_MS
+      ? LONG_WAIT_POLL_MS
+      : WAITING_POLL_MS;
+  }
+
+  /** Whether `intervalMs` has passed since this order's last read; records the read if so. */
+  private pollDue(orderId: string, intervalMs: number): boolean {
     const nowMs = Date.now();
     const last = this.waitingPolledAt.get(orderId);
-    if (last !== undefined && nowMs - last < WAITING_POLL_MS) return false;
+    if (last !== undefined && nowMs - last < intervalMs) return false;
     this.waitingPolledAt.set(orderId, nowMs);
     if (this.waitingPolledAt.size > 5_000) {
       const first = this.waitingPolledAt.keys().next().value;
@@ -625,19 +716,8 @@ export class SolverEngine {
       if (orderRecord.status === 'QUOTED' && !this.quotedPollDue(orderRecord)) {
         continue;
       }
-      // An order waiting on the person (the solver's lock is out, the claim is theirs) can wait
-      // for hours, a send link for days: read it every 15 s, not every pass.
-      if (
-        orderRecord.status === 'SOLVER_LOCK_SEEN' &&
-        !this.waitingPollDue(orderRecord.id)
-      ) {
-        continue;
-      }
-      // Any order whose state has not moved for a minute (a held send link, a stuck step, a lock
-      // waiting for confirmations that will not come) is read every 15 s, not every pass.
-      if (this.stalled(orderRecord) && !this.waitingPollDue(orderRecord.id)) {
-        continue;
-      }
+      // Orders that are waiting, or have not moved, are read less often than every pass.
+      if (!this.readDue(orderRecord)) continue;
       try {
         const startedAt = Date.now();
         await withTimeout(
@@ -878,10 +958,12 @@ export class SolverEngine {
       }
     }
 
-    // Step 4: Check for user claim or secret reveal
+    // Step 4: Check for user claim or secret reveal. An order left at "claim seen" without a secret
+    // is read again until the secret is found: without it the solver cannot take its side.
     if (
       order.status === 'SOLVER_LOCK_SEEN' ||
-      order.status === 'SECRET_KNOWN'
+      order.status === 'SECRET_KNOWN' ||
+      (order.status === 'USER_CLAIM_SEEN' && !order.secret)
     ) {
       // 4a. Check if user claimed on BCH
       const shHex = getHtlcScriptHash(order.terms, this.bchNetwork);
@@ -908,6 +990,9 @@ export class SolverEngine {
                 );
                 if (extracted) secret = extracted;
               }
+              this.noteCounterClaim(order.id);
+              // The claim is only recorded once its secret is held; until then, read again.
+              if (!secret) break;
               order.userClaimTxId = entry.tx_hash;
               this.applyEvent(order, {
                 type: 'USER_CLAIM_SEEN',
@@ -1213,10 +1298,12 @@ export class SolverEngine {
       }
     }
 
-    // Step 4: Check if user claimed on EVM
+    // Step 4: Check if user claimed on EVM. An order left at "claim seen" without a secret is read
+    // again until the secret is found.
     if (
       order.status === 'SOLVER_LOCK_SEEN' ||
-      order.status === 'SECRET_KNOWN'
+      order.status === 'SECRET_KNOWN' ||
+      (order.status === 'USER_CLAIM_SEEN' && !order.secret)
     ) {
       const lockId = evmLockId(
         order.terms.solverEvmAddress,
@@ -1235,11 +1322,16 @@ export class SolverEngine {
           );
           if (extracted) secret = extracted;
         }
-        this.applyEvent(order, {
-          type: 'USER_CLAIM_SEEN',
-          txId: lockState.txid ?? order.userClaimTxId ?? lockId,
-          secret,
-        });
+        this.noteCounterClaim(order.id);
+        // The claim is only recorded once its secret is held. The claim can be newer than the
+        // blocks the log search has reached, so the next read looks again.
+        if (secret) {
+          this.applyEvent(order, {
+            type: 'USER_CLAIM_SEEN',
+            txId: lockState.txid ?? order.userClaimTxId ?? lockId,
+            secret,
+          });
+        }
       } else if (order.secret && order.status === 'SOLVER_LOCK_SEEN') {
         this.applyEvent(order, {
           type: 'SECRET_REVEALED_COOPERATIVE',

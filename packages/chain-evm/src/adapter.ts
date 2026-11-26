@@ -77,6 +77,9 @@ const ZERO_TX: Hex32 = `0x${'00'.repeat(32)}`;
 const DEFAULT_POLL_INTERVAL_MS = 15_000;
 const DEFAULT_LOOKBACK_BLOCKS = 10n;
 
+/** How far back each new search for a claim event reaches until the event has been found. */
+const CLAIM_LOG_REWIND_BLOCKS = 200n;
+
 export class EvmChainAdapter implements ChainAdapter {
   readonly id: EvmChainId;
   readonly chainId: number;
@@ -569,7 +572,8 @@ export class EvmChainAdapter implements ChainAdapter {
       if (!claimSecret || !cachedClaimTx) {
         try {
           const currentBlock = await this.headBlock();
-          // Each range is scanned once per lock: the next call starts after the last block read.
+          // The first search covers every block since deployment. Later ones start after the last
+          // block read once the claim is found, and a little before it while it is not.
           const from = this.claimScanFrom.get(lockId) ?? this.deployBlock;
           const logs =
             from > currentBlock
@@ -581,7 +585,6 @@ export class EvmChainAdapter implements ChainAdapter {
                   currentBlock,
                   this.maxLogRange ? { maxRange: this.maxLogRange } : undefined,
                 );
-          this.claimScanFrom.set(lockId, currentBlock + 1n);
           for (const log of logs) {
             const event = decodeHtlcLog(log, this.id, this.assets);
             if (event?.type === 'Claimed' && event.lockId === lockId) {
@@ -592,6 +595,15 @@ export class EvmChainAdapter implements ChainAdapter {
               break;
             }
           }
+          // The contract can show the claim before its event is searchable (the head block is
+          // reused for 10 s, and a node's log index can lag). So until the event is found, the
+          // newest blocks are searched again.
+          const rewound = currentBlock - CLAIM_LOG_REWIND_BLOCKS;
+          const next = claimSecret ? currentBlock + 1n : rewound;
+          this.claimScanFrom.set(
+            lockId,
+            next > this.deployBlock ? next : this.deployBlock,
+          );
         } catch {
           // Ignore log scan failure; return state with secret null if unavailable.
         }

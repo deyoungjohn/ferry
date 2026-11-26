@@ -2673,6 +2673,13 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
           severity: 'critical',
         });
       }
+      for (const claim of engine.uncollectedClaims?.() ?? []) {
+        systemAlerts.push({
+          code: 'CLAIM_NOT_COLLECTED',
+          message: `Order ${claim.orderId}: the other side was claimed and the solver has not taken its own for ${Math.floor(claim.waitingSeconds / 60)} min (${claim.status}). It must before the refund time.`,
+          severity: 'critical',
+        });
+      }
       if (summary.length > 0) {
         systemAlerts.push({
           code: 'ORDERS_NEED_ATTENTION',

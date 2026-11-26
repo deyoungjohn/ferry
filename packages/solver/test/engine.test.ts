@@ -478,6 +478,193 @@ describe('SolverEngine loop, kill-at-every-state, fast-lane, and quorum gating',
     });
   });
 
+  describe('a counter-claim seen before its secret could be read', () => {
+    function claimSeenSetup() {
+      const db = createTestDb();
+      const now = Math.floor(Date.now() / 1000);
+      let secretReadable = false;
+      let onChain = false;
+      const bchBroadcast = vi.fn().mockImplementation(async () => {
+        onChain = true;
+        return 'bch_claim_broadcast';
+      });
+      const bchPort: BchChainPort = {
+        getTip: async () => ({ height: 330000, hash: '0x00tip' }),
+        isQuorumHealthy: () => true,
+        isQuotingEnabled: () => true,
+        broadcast: bchBroadcast,
+        isOnChain: async () => onChain,
+        getScriptHashHistory: async () => [
+          { tx_hash: 'tx_bch_user_lock', height: 330001 },
+        ],
+      };
+      const getLock = vi.fn().mockImplementation(async () => ({
+        status: 'claimed' as const,
+        ...(secretReadable
+          ? { txid: 'tx_evm_user_claim', secret: defaultSecret }
+          : { txid: `0x${'0'.repeat(64)}` }),
+      }));
+      const evmPort: EvmChainPort = {
+        getTip: async () => ({ height: 1000, finalized: true }),
+        getLock,
+        isFinal: async () => true,
+        broadcast: async () => 'evm_lock_broadcast',
+        isOnChain: async () => true,
+      };
+      const seed = (status: 'SOLVER_LOCK_SEEN' | 'USER_CLAIM_SEEN') =>
+        db.saveOrder({
+          id: 'ord-rev-nosecret',
+          direction: 'BCH_TO_COUNTER',
+          status,
+          userCounterAddress: dummyReverseTerms.userEvmAddress,
+          lockId: dummyReverseTerms.hashLock,
+          termsJson: stringifyTerms(dummyReverseTerms),
+          hashLock: defaultHashLock,
+          userLockTxId: 'tx_bch_user_lock',
+          solverLockTxId: 'evm_lock_broadcast',
+          createdAt: now,
+          updatedAt: now,
+        });
+      return {
+        db,
+        bchPort,
+        evmPort,
+        getLock,
+        bchBroadcast,
+        seed,
+        reveal: () => {
+          secretReadable = true;
+        },
+      };
+    }
+
+    it('reads the lock again and takes the Bitcoin Cash once the secret appears', async () => {
+      const t = claimSeenSetup();
+      t.seed('SOLVER_LOCK_SEEN');
+      const engine = newTestEngine(t.db, t.bchPort, t.evmPort);
+      await engine.reconcileOrders();
+      expect(t.bchBroadcast).not.toHaveBeenCalled();
+      t.reveal();
+      // Orders waiting on a claim are read every 15 s.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 20_000);
+      await engine.reconcileOrders();
+      vi.useRealTimers();
+      expect(t.bchBroadcast).toHaveBeenCalledTimes(1);
+      expect(t.db.getOrder('ord-rev-nosecret')?.status).toBe('DONE');
+      engine.stop();
+    });
+
+    it('raises an alert while a counter-claim is not collected, and drops it once it is', async () => {
+      const t = claimSeenSetup();
+      t.seed('SOLVER_LOCK_SEEN');
+      const engine = newTestEngine(t.db, t.bchPort, t.evmPort);
+      await engine.reconcileOrders();
+      expect(engine.uncollectedClaims(0)).toMatchObject([
+        { orderId: 'ord-rev-nosecret', status: 'SOLVER_LOCK_SEEN' },
+      ]);
+      expect(engine.uncollectedClaims()).toEqual([]);
+      t.reveal();
+      // Orders waiting on a claim are read every 15 s.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 20_000);
+      await engine.reconcileOrders();
+      vi.useRealTimers();
+      expect(engine.uncollectedClaims(0)).toEqual([]);
+      engine.stop();
+    });
+
+    it('never stops reading an order that waits for the claim: every 15 s, then once a minute', async () => {
+      const t = claimSeenSetup();
+      let claimed = false;
+      const claimedRead = t.getLock.getMockImplementation()!;
+      t.getLock.mockImplementation(async () =>
+        claimed ? claimedRead() : { status: 'locked' as const },
+      );
+      t.seed('SOLVER_LOCK_SEEN');
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const engine = newTestEngine(t.db, t.bchPort, t.evmPort);
+      const start = Date.now();
+      const perMinute: number[] = [];
+      for (let minute = 0; minute < 40; minute += 1) {
+        const before = t.getLock.mock.calls.length;
+        for (let ms = 0; ms < 60_000; ms += 3_000) {
+          vi.setSystemTime(start + minute * 60_000 + ms);
+          await engine.reconcileOrders();
+        }
+        perMinute.push(t.getLock.mock.calls.length - before);
+      }
+      // The first ten minutes: every 15 s, in every single minute.
+      for (const reads of perMinute.slice(0, 10)) {
+        expect(reads).toBeGreaterThanOrEqual(3);
+        expect(reads).toBeLessThanOrEqual(5);
+      }
+      // After that: about once a minute, and never none for two minutes running.
+      const later = perMinute.slice(11);
+      expect(later.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(25);
+      expect(later.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(31);
+      expect(later.some((n, i) => n === 0 && later[i + 1] === 0)).toBe(false);
+
+      // A claim made 40 minutes in is seen and collected within about a minute.
+      claimed = true;
+      t.reveal();
+      for (let ms = 0; ms <= 75_000; ms += 3_000) {
+        vi.setSystemTime(start + 40 * 60_000 + ms);
+        await engine.reconcileOrders();
+      }
+      expect(t.bchBroadcast).toHaveBeenCalledTimes(1);
+      engine.stop();
+      vi.useRealTimers();
+    });
+
+    it('slows its reads to one per 5 minutes when the secret has not appeared in 5 minutes', async () => {
+      const t = claimSeenSetup();
+      t.seed('SOLVER_LOCK_SEEN');
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const engine = newTestEngine(t.db, t.bchPort, t.evmPort);
+      const start = Date.now();
+      /** Engine passes every 3 s from `fromMinute` to `toMinute`; returns the lock reads made. */
+      const run = async (fromMinute: number, toMinute: number) => {
+        const before = t.getLock.mock.calls.length;
+        for (
+          let ms = fromMinute * 60_000;
+          ms < toMinute * 60_000;
+          ms += 3_000
+        ) {
+          vi.setSystemTime(start + ms);
+          await engine.reconcileOrders();
+        }
+        return t.getLock.mock.calls.length - before;
+      };
+
+      // Every 15 s while it is new, so an event that is only late is found quickly.
+      expect(await run(0, 5)).toBeGreaterThanOrEqual(18);
+      // Then 30 minutes cost 6 or 7 reads, not 120.
+      const later = await run(5, 35);
+      expect(later).toBeGreaterThanOrEqual(5);
+      expect(later).toBeLessThanOrEqual(7);
+
+      // The secret appearing is still picked up at the next slow read.
+      t.reveal();
+      await run(35, 41);
+      expect(t.db.getOrder('ord-rev-nosecret')?.status).toBe('DONE');
+      expect(t.bchBroadcast).toHaveBeenCalledTimes(1);
+      engine.stop();
+      vi.useRealTimers();
+    });
+
+    it('heals an order already stuck in claim seen without a secret', async () => {
+      const t = claimSeenSetup();
+      t.seed('USER_CLAIM_SEEN');
+      t.reveal();
+      const engine = newTestEngine(t.db, t.bchPort, t.evmPort);
+      await engine.reconcileOrders();
+      expect(t.bchBroadcast).toHaveBeenCalledTimes(1);
+      expect(t.db.getOrder('ord-rev-nosecret')?.status).toBe('DONE');
+      engine.stop();
+    });
+  });
+
   describe('Engine handling of the three broadcast error classes', () => {
     it('definitive rejection halts action, deletes write-ahead intent, and flags order needs_attention', async () => {
       const db = createTestDb();

@@ -260,6 +260,19 @@ describe('RecoveryFile schema, serialization, and direction-aware recoveryAction
     expect(settled.actions).toEqual([]);
     expect(settled.summary).toMatch(/settled/i);
 
+    // Paid by the solver's lock, their Bitcoin Cash still unspent: it is the solver's to take.
+    for (const bchTipHeight of [974370, 974390]) {
+      const paid = recoveryActions(file, {
+        nowSeconds: 1794840000,
+        bchTipHeight,
+        evmLock: { state: 'claimed' },
+        bchLock: { state: 'locked' },
+      });
+      expect(paid.actions).toEqual([]);
+      expect(paid.waits).toEqual([]);
+      expect(paid.summary).toMatch(/already been paid/i);
+    }
+
     // Mismatched hashLock rejected
     expect(() =>
       RecoveryFileSchema.parse({

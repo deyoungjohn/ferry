@@ -267,6 +267,21 @@ export async function startSolver(
   }, 600_000);
   rpcReport.unref?.();
 
+  // A swap the other side has taken while the solver has not taken its own: said at error level,
+  // so it reaches the journal, again every 10 minutes until it is collected.
+  const warnedAt = new Map<string, number>();
+  const claimAlarm = setInterval(() => {
+    for (const claim of engine.uncollectedClaims()) {
+      if (Date.now() - (warnedAt.get(claim.orderId) ?? 0) < 600_000) continue;
+      warnedAt.set(claim.orderId, Date.now());
+      logger.error(
+        claim,
+        `ALERT claim not collected: order ${claim.orderId} was claimed by the other side ${Math.floor(claim.waitingSeconds / 60)} min ago and the solver has not taken its own (${claim.status}). Collect it before the refund time.`,
+      );
+    }
+  }, 60_000);
+  claimAlarm.unref?.();
+
   if (!overrides.skipListen) {
     const address = await app.listen({
       port: config.port,
@@ -277,6 +292,7 @@ export async function startSolver(
 
   const stop = async () => {
     logger.info('Stopping Ferry solver services');
+    clearInterval(claimAlarm);
     await app.close();
     await engine.stop();
     bchClient.close();

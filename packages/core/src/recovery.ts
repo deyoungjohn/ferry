@@ -240,6 +240,21 @@ export function recoveryActions(
       });
     }
 
+    // A claimed EVM lock paid the user. The Bitcoin Cash is then the solver's, even though the
+    // contract would still let it be refunded after its height: offer nothing.
+    if (
+      chainState.evmLock.state === 'claimed' &&
+      chainState.bchLock.state === 'locked'
+    ) {
+      return {
+        direction,
+        actions,
+        waits,
+        summary:
+          'You have already been paid on the EVM chain. The Bitcoin Cash you locked now belongs to the solver, so there is nothing to refund.',
+      };
+    }
+
     if (chainState.bchLock.state === 'locked') {
       if (chainState.bchTipHeight >= file.terms.bchRefundHeight) {
         actions.push({ chain: 'BCH', action: 'refund' });
