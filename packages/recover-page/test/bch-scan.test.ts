@@ -13,6 +13,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   parseAddressList,
+  parseRescueKey,
   scanBchLocks,
   walkWalletAddresses,
   scriptHashOfBytecode,
@@ -64,11 +65,14 @@ function source(options: {
       }));
     },
     async getOutputs() {
-      return txWith([lockTerms(3)]);
+      return [
+        `0x${binToHex(covenant.lockingBytecode)}`,
+        ...txWith([lockTerms(3)]),
+      ];
     },
     async listUnspent(hash) {
       return options.unspent && hash === covenantHash
-        ? [{ tx_hash: 'ab'.repeat(32), tx_pos: 0, value: 2000, height: 1 }]
+        ? [{ tx_hash: '0'.repeat(64), tx_pos: 0, value: 2000, height: 1 }]
         : [];
     },
     async getTipHeight() {
@@ -125,7 +129,7 @@ describe('walking a connected wallet', () => {
 describe('scanning for locks that can be refunded', () => {
   it('builds a refund once the refund height has passed, checked in the VM', async () => {
     const result = await scanBchLocks({
-      root,
+      roots: [root],
       bytecodes: [MINE],
       source: source({ tip: REFUND_HEIGHT + 1, unspent: true }),
     });
@@ -138,7 +142,7 @@ describe('scanning for locks that can be refunded', () => {
 
   it('says to wait before the refund height, and builds nothing', async () => {
     const result = await scanBchLocks({
-      root,
+      roots: [root],
       bytecodes: [MINE],
       source: source({ tip: REFUND_HEIGHT - 5, unspent: true }),
     });
@@ -148,7 +152,7 @@ describe('scanning for locks that can be refunded', () => {
 
   it('calls a lock with nothing left on it finished', async () => {
     const result = await scanBchLocks({
-      root,
+      roots: [root],
       bytecodes: [MINE],
       source: source({ tip: REFUND_HEIGHT + 1, unspent: false }),
     });
@@ -157,7 +161,7 @@ describe('scanning for locks that can be refunded', () => {
 
   it('says when the history was too long to read in full', async () => {
     const result = await scanBchLocks({
-      root,
+      roots: [root],
       bytecodes: [MINE],
       source: source({ tip: 1, unspent: false, history: 12 }),
       maxTransactions: 10,
@@ -165,12 +169,66 @@ describe('scanning for locks that can be refunded', () => {
     expect(result.truncated).toBe(true);
   });
 
-  it('finds nothing under another wallet key', async () => {
+  it('lists an open lock without any key, with its amount and refund block', async () => {
     const result = await scanBchLocks({
-      root: deriveRecoveryRoot(`0x${'22'.repeat(65)}`),
+      roots: [],
       bytecodes: [MINE],
-      source: source({ tip: 1, unspent: true }),
+      source: source({ tip: 10, unspent: true }),
     });
     expect(result.locks).toEqual([]);
+    expect(result.unmatched).toHaveLength(1);
+    expect(result.unmatched[0]!.terms.tokenAmount).toBe(500n);
+    expect(result.unmatched[0]!.terms.refundHeight).toBe(REFUND_HEIGHT);
+  });
+
+  it('reports an open lock that another key does not match', async () => {
+    const result = await scanBchLocks({
+      roots: [deriveRecoveryRoot(`0x${'22'.repeat(65)}`)],
+      bytecodes: [MINE],
+      source: source({ tip: 10, unspent: true }),
+    });
+    expect(result.locks).toEqual([]);
+    expect(result.unmatched).toHaveLength(1);
+  });
+
+  it('does not list a lock that was already spent', async () => {
+    const result = await scanBchLocks({
+      roots: [],
+      bytecodes: [MINE],
+      source: source({ tip: 10, unspent: false }),
+    });
+    expect(result.unmatched).toEqual([]);
+  });
+
+  it('finds the lock with whichever of two keys made it', async () => {
+    const result = await scanBchLocks({
+      roots: [deriveRecoveryRoot(`0x${'22'.repeat(65)}`), root],
+      bytecodes: [MINE],
+      source: source({ tip: REFUND_HEIGHT + 1, unspent: true }),
+    });
+    expect(result.locks).toHaveLength(1);
+    expect(result.locks[0]!.state).toBe('refundable');
+    expect(result.unmatched).toEqual([]);
+  });
+});
+
+describe('a saved rescue key', () => {
+  const key = `0x${'ab'.repeat(32)}`;
+
+  it('is read from the key alone or from the whole downloaded file', () => {
+    expect(parseRescueKey(`  ${key}\n`)).toBe(key);
+    expect(
+      parseRescueKey(
+        `Ferry Rescue Key\n================\n${key}\n\nKeep this key safe.\n`,
+      ),
+    ).toBe(key);
+    expect(parseRescueKey(key.slice(2).toUpperCase())).toBe(key);
+  });
+
+  it('refuses text with no key, a longer hex string, or two different keys', () => {
+    expect(parseRescueKey('')).toBeNull();
+    expect(parseRescueKey('hello')).toBeNull();
+    expect(parseRescueKey(`${key}ff`)).toBeNull();
+    expect(parseRescueKey(`${key} 0x${'cd'.repeat(32)}`)).toBeNull();
   });
 });

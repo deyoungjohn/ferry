@@ -16,6 +16,8 @@ import {
   type BuiltTransaction,
   type ElectrumHistoryItem,
   type ElectrumUtxo,
+  type ParsedTermsOutput,
+  parseTermsOutput,
 } from '@ferry/htlc-bch';
 import type { Hex32 } from '@ferry/core';
 import {
@@ -115,10 +117,70 @@ export interface ScannedLock {
   problem?: string;
 }
 
+/** A lock of this wallet that is still open, but that no given key can rebuild. */
+export interface UnmatchedLock {
+  txid: string;
+  terms: ParsedTermsOutput;
+}
+
 export interface BchScanResult {
   locks: ScannedLock[];
+  unmatched: UnmatchedLock[];
   /** True when there were more transactions than the page reads. */
   truncated: boolean;
+}
+
+/**
+ * The saved rescue key, from the key alone or the whole downloaded text file: exactly one
+ * 32-byte hex value, or null.
+ */
+export function parseRescueKey(text: string): Hex32 | null {
+  const found = new Set(
+    [...text.matchAll(/(?<![0-9a-z])(?:0x)?([0-9a-f]{64})(?![0-9a-z])/gi)].map(
+      (m) => `0x${m[1]!.toLowerCase()}`,
+    ),
+  );
+  return found.size === 1 ? ([...found][0] as Hex32) : null;
+}
+
+/** The contract output of a lock transaction: pay-to-script-hash with a 32-byte hash. */
+const CONTRACT_OUTPUT = /^0xaa20[0-9a-f]{64}87$/;
+
+/**
+ * Locks of these addresses whose contract output is still unspent. This needs no key: the lock's
+ * own transaction publishes its amount and refund height, and shows which output is the contract.
+ */
+async function openLocksWithoutKey(
+  transactions: readonly BchFry1Tx[],
+  bytecodes: readonly string[],
+  source: BchSource,
+): Promise<UnmatchedLock[]> {
+  const mine = new Set(bytecodes.map((code) => code.replace(/^0x/, '')));
+  const open: UnmatchedLock[] = [];
+  for (const tx of transactions) {
+    let terms: ParsedTermsOutput | null = null;
+    for (const output of tx.outputs) {
+      try {
+        terms = parseTermsOutput(output.lockingBytecode);
+        break;
+      } catch {
+        // not a terms output
+      }
+    }
+    if (!terms) continue;
+    // Only locks that would refund to one of these addresses.
+    if (!mine.has(binToHex(terms.refundLockingBytecode))) continue;
+    const vout = tx.outputs.findIndex((o) =>
+      CONTRACT_OUTPUT.test(o.lockingBytecode),
+    );
+    if (vout < 0) continue;
+    const rows = await source.listUnspent(
+      scriptHashOfBytecode(tx.outputs[vout]!.lockingBytecode),
+    );
+    if (rows.some((row) => row.tx_hash === tx.txid && row.tx_pos === vout))
+      open.push({ txid: tx.txid, terms });
+  }
+  return open;
 }
 
 /** The contract settings of a lock, from the terms its own transaction published. */
@@ -181,12 +243,13 @@ async function inspectLock(
 }
 
 /**
- * Read the history of the given addresses, find the Ferry locks made under this recovery key, and
- * say which can be refunded. A refund needs no signature: the contract pays the refund address
+ * Read the history of the given addresses, find the Ferry locks made under the given recovery
+ * keys, and say which can be refunded. Open locks that no key matches (or all of them, with no
+ * key) are listed too, so the person knows they exist and what is needed. A refund needs no signature: the contract pays the refund address
  * written into the lock.
  */
 export async function scanBchLocks(input: {
-  root: Hex32;
+  roots: readonly Hex32[];
   bytecodes: readonly string[];
   source: BchSource;
   maxTransactions?: number;
@@ -226,12 +289,21 @@ export async function scanBchLocks(input: {
       `Reading transactions (${Math.min(start + BATCH, txids.length)}/${txids.length})…`,
     );
   }
-  const { swaps } = scanBchFry1Transactions({
-    root: input.root,
-    transactions,
-    network: 'mainnet',
-    gap: SWAP_INDEX_GAP,
-  });
+  const swaps = input.roots.flatMap(
+    (root) =>
+      scanBchFry1Transactions({
+        root,
+        transactions,
+        network: 'mainnet',
+        gap: SWAP_INDEX_GAP,
+      }).swaps,
+  );
+  const matched = new Set(swaps.map((swap) => swap.txid));
+  const unmatched = await openLocksWithoutKey(
+    transactions.filter((tx) => !matched.has(tx.txid)),
+    input.bytecodes,
+    input.source,
+  );
   const tipHeight = swaps.length > 0 ? await input.source.getTipHeight() : 0;
   const locks: ScannedLock[] = [];
   const seen = new Set<string>();
@@ -241,7 +313,7 @@ export async function scanBchLocks(input: {
     seen.add(key);
     locks.push(await inspectLock(swap, input.source, tipHeight));
   }
-  return { locks, truncated: all.length > max };
+  return { locks, unmatched, truncated: all.length > max };
 }
 
 /** A source over public Fulcrum servers: one connection, moving to the next server on failure. */

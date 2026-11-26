@@ -12,10 +12,12 @@ import {
 import {
   connectBchSource,
   parseAddressList,
+  parseRescueKey,
   scanBchLocks,
   walkWalletAddresses,
   type BchSource,
   type ScannedLock,
+  type UnmatchedLock,
 } from './bch-scan.js';
 import { startWizardPairing, type WizardPairing } from './wizard.js';
 import {
@@ -750,6 +752,24 @@ const bchAddresses = h('textarea', {
   placeholder: 'bitcoincash:… one address per line',
   'aria-label': 'Bitcoin Cash addresses',
 });
+const bchRescueKey = h('textarea', {
+  id: 'bch-rescue-key',
+  rows: '2',
+  placeholder: '0x… or the contents of ferry-rescue-key.txt',
+  'aria-label': 'Rescue key',
+  autocomplete: 'off',
+  spellcheck: 'false',
+});
+const bchRescueFile = h('input', {
+  id: 'bch-rescue-file',
+  type: 'file',
+  accept: '.txt,text/plain',
+  'aria-label': 'Rescue key file',
+  onchange: async (event: Event) => {
+    const file = (event.target as HTMLInputElement).files?.[0];
+    if (file) bchRescueKey.value = await file.text();
+  },
+});
 const bchConnect = h(
   'button',
   { type: 'button', class: 'outline', onclick: () => void scanByWallet() },
@@ -777,12 +797,24 @@ async function resetBch() {
   await open?.disconnect();
 }
 
-function needsKey(): Hex32 | null {
-  if (!recoveryRoot) {
-    bchStatus.textContent =
-      'Press "Recover with wallet" above first. The same signature finds your Bitcoin Cash locks.';
+/**
+ * The keys to try: a pasted rescue key, and the key from the EVM signature if one was made.
+ * None is fine: the scan then lists open locks only. Null when the pasted text holds no key.
+ */
+function bchRoots(): Hex32[] | null {
+  const roots: Hex32[] = [];
+  const pasted = bchRescueKey.value.trim();
+  if (pasted) {
+    const key = parseRescueKey(pasted);
+    if (!key) {
+      bchStatus.textContent =
+        'No rescue key was found in that text. Paste the key (0x followed by 64 characters), or the whole ferry-rescue-key.txt file.';
+      return null;
+    }
+    roots.push(key);
   }
-  return recoveryRoot;
+  if (recoveryRoot) roots.push(recoveryRoot);
+  return roots;
 }
 
 function bchUrls(): readonly string[] {
@@ -792,7 +824,7 @@ function bchUrls(): readonly string[] {
 
 async function runBchScan(
   run: number,
-  root: Hex32,
+  roots: readonly Hex32[],
   addresses: (source: BchSource) => Promise<string[]>,
 ) {
   const say = (text: string) => {
@@ -809,19 +841,19 @@ async function runBchScan(
       return;
     }
     const result = await scanBchLocks({
-      root,
+      roots,
       bytecodes,
       source,
       onProgress: say,
     });
     if (run !== bchRun) return;
-    showBchLocks(result.locks);
+    showBchLocks(result.locks, result.unmatched, roots.length > 0);
     const more = result.truncated
       ? ' Only the newest transactions were read: paste just the address the swap was paid from to look further.'
       : '';
     say(
-      result.locks.length === 0
-        ? `No Ferry locks made with this recovery key were found on ${bytecodes.length} address(es).${more}`
+      result.locks.length === 0 && result.unmatched.length === 0
+        ? `No open Ferry locks were found on ${bytecodes.length} address(es)${roots.length > 0 ? ', and none made with the key(s) given' : ''}.${more}`
         : `Checked ${bytecodes.length} address(es).${more}`,
     );
   } catch (error) {
@@ -837,8 +869,8 @@ async function runBchScan(
 
 async function scanByPaste() {
   await resetBch();
-  const root = needsKey();
-  if (!root) return;
+  const roots = bchRoots();
+  if (!roots) return;
   const { bytecodes, invalid } = parseAddressList(bchAddresses.value);
   if (invalid.length > 0 || bytecodes.length === 0) {
     bchStatus.textContent =
@@ -847,13 +879,12 @@ async function scanByPaste() {
         : 'Paste at least one Bitcoin Cash address.';
     return;
   }
-  await runBchScan(bchRun, root, async () => bytecodes);
+  await runBchScan(bchRun, roots, async () => bytecodes);
 }
 
 async function scanByWallet() {
   await resetBch();
-  const root = needsKey();
-  if (!root) return;
+  if (bchRoots() === null) return;
   const run = bchRun;
   bchConnect.setAttribute('disabled', 'true');
   try {
@@ -889,7 +920,10 @@ async function scanByWallet() {
     const wallet = await current.ready;
     if (run !== bchRun) return;
     bchPairingBox.replaceChildren();
-    await runBchScan(run, root, async (source) => {
+    // Read the keys now, so one pasted while pairing counts.
+    const roots = bchRoots();
+    if (!roots) return;
+    await runBchScan(run, roots, async (source) => {
       const used = await walkWalletAddresses(
         wallet.getPubkey,
         source,
@@ -975,23 +1009,70 @@ function bchLockRow(lock: ScannedLock): HTMLElement {
   return h('li', { class: 'row' }, ...cells);
 }
 
-function showBchLocks(locks: ScannedLock[]) {
-  if (locks.length === 0) return;
-  const open = locks.filter((lock) => lock.state !== 'finished');
-  bchResults.replaceChildren(
-    open.length > 0
-      ? h(
-          'div',
-          {},
-          h('h4', {}, `Bitcoin Cash locks still open (${open.length})`),
-          h('ul', { class: 'rows' }, ...open.map(bchLockRow)),
-        )
-      : h(
-          'p',
-          { class: 'status ok' },
-          `Nothing to recover: all ${locks.length} Bitcoin Cash lock(s) found are finished.`,
-        ),
+function unmatchedRow(lock: UnmatchedLock): HTMLElement {
+  const amount = `${(Number(lock.terms.tokenAmount) / 100).toFixed(2)} ${lock.terms.token}`;
+  return h(
+    'li',
+    { class: 'row' },
+    h(
+      'div',
+      { class: 'row-head' },
+      h('span', { class: 'row-name' }, `Bitcoin Cash · ${amount}`),
+      h(
+        'span',
+        { class: 'row-state' },
+        `Open · refundable from block ${lock.terms.refundHeight.toLocaleString('en-US')}`,
+      ),
+    ),
+    h(
+      'a',
+      {
+        href: bchExplorerTxUrl('mainnet', lock.txid),
+        target: '_blank',
+        rel: 'noopener noreferrer',
+      },
+      'View the lock transaction',
+    ),
   );
+}
+
+function showBchLocks(
+  locks: ScannedLock[],
+  unmatched: UnmatchedLock[],
+  hadKey: boolean,
+) {
+  const open = locks.filter((lock) => lock.state !== 'finished');
+  const parts: Child[] = [];
+  if (open.length > 0) {
+    parts.push(
+      h('h4', {}, `Bitcoin Cash locks you can recover (${open.length})`),
+      h('ul', { class: 'rows' }, ...open.map(bchLockRow)),
+    );
+  }
+  if (unmatched.length > 0) {
+    parts.push(
+      h(
+        'h4',
+        {},
+        `Open locks that need ${hadKey ? 'another key' : 'a key'} (${unmatched.length})`,
+      ),
+      h('ul', { class: 'rows' }, ...unmatched.map(unmatchedRow)),
+      note(
+        `${hadKey ? 'The key(s) given did not make these locks. ' : ''}To refund them, paste your saved rescue key above, or sign with the EVM wallet used for the swap ("Recover with wallet"), then scan again. Or load the swap's recovery file below. If you have none of these, open the Ferry website in the browser you swapped in.`,
+        'warn',
+      ),
+    );
+  }
+  if (parts.length === 0 && locks.length > 0) {
+    parts.push(
+      h(
+        'p',
+        { class: 'status ok' },
+        `Nothing to recover: all ${locks.length} Bitcoin Cash lock(s) found are finished.`,
+      ),
+    );
+  }
+  bchResults.replaceChildren(...(parts as Node[]));
 }
 
 const DOCS = 'https://ferry.incepture.dev/docs/recovery';
@@ -1047,7 +1128,19 @@ root.append(
       h(
         'p',
         { class: 'muted' },
-        'Finds Ferry locks your Bitcoin Cash wallet made that were never paid out, and refunds them after their refund height. It uses the signature from "Recover with wallet" above. Connect the wallet so the page reads its addresses itself, or paste the addresses the swaps were paid from.',
+        'Finds Ferry locks your Bitcoin Cash wallet made that were never paid out, and refunds them after their refund height. Connect the wallet so the page reads its addresses itself, or paste the addresses the swaps were paid from. No EVM wallet is needed.',
+      ),
+      h(
+        'label',
+        { class: 'paste-label', for: 'bch-rescue-key' },
+        'Rescue key (if you swapped without an EVM wallet):',
+      ),
+      bchRescueKey,
+      bchRescueFile,
+      h(
+        'p',
+        { class: 'muted' },
+        'It stays in this page and is never sent or stored. If you swapped with an EVM wallet, press "Recover with wallet" above instead. With neither, the scan still lists your open locks.',
       ),
       bchConnect,
       bchPairingBox,
