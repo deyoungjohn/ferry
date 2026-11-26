@@ -318,9 +318,15 @@ export async function broadcastBch(
   txHex: string,
   fulcrumOverride?: string,
 ): Promise<string> {
-  const urls = fulcrumOverride
-    ? [fulcrumOverride]
-    : FULCRUM_URLS[file.contracts.bch.network];
+  return broadcastBchTx(file.contracts.bch.network, txHex, fulcrumOverride);
+}
+
+export async function broadcastBchTx(
+  network: keyof typeof FULCRUM_URLS,
+  txHex: string,
+  fulcrumOverride?: string,
+): Promise<string> {
+  const urls = fulcrumOverride ? [fulcrumOverride] : FULCRUM_URLS[network];
   const failures: string[] = [];
   for (const url of urls) {
     const client = new FulcrumClient(url, { timeoutMs: 15_000 });

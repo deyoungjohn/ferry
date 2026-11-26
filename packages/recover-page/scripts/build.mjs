@@ -57,6 +57,10 @@ export async function buildHtml() {
     <style>${css}</style>
   </head>
   <body>
+    <!-- Includes @wizardconnect/core and @wizardconnect/dapp, (C) Whiterun LLC, under the GNU
+         Lesser General Public License v3.0 or later: https://www.gnu.org/licenses/lgpl-3.0.html
+         The rest of Ferry is MIT. The full source and the script that rebuilds this file are at
+         https://github.com/deyoungjohn/ferry (packages/recover-page). -->
     <div id="app"></div>
     <!-- prettier-ignore -->
     <script type="module">${js}</script>

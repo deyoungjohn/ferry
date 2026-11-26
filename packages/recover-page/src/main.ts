@@ -3,10 +3,21 @@ import { inspectRecovery, loadRecoveryFile, type Inspection } from './logic.js';
 import { deriveRecoveryRoot, type Hex32 } from '@ferry/core';
 import {
   broadcastBch,
+  broadcastBchTx,
+  FULCRUM_URLS,
   createBrowserPorts,
   sendWithWallet,
   type Eip1193,
 } from './ports.js';
+import {
+  connectBchSource,
+  parseAddressList,
+  scanBchLocks,
+  walkWalletAddresses,
+  type BchSource,
+  type ScannedLock,
+} from './bch-scan.js';
+import { startWizardPairing, type WizardPairing } from './wizard.js';
 import {
   claimCall,
   discoverWallets,
@@ -593,6 +604,8 @@ const shortAddress = (address: string) =>
   `${address.slice(0, 6)}…${address.slice(-4)}`;
 
 let lastOwner: string | null = null;
+/** The recovery key from the last signature: in memory only, gone when the wallet is changed. */
+let recoveryRoot: Hex32 | null = null;
 
 async function recoverWithWallet(
   pick: { wallet?: FoundWallet; switching?: boolean } = {},
@@ -604,11 +617,15 @@ async function recoverWithWallet(
     // recovery key is only ever held while a scan runs and is not kept anywhere.
     setWalletStatus('');
     walletSwitch.setAttribute('hidden', 'true');
+    recoveryRoot = null;
+    void resetBch();
   }
   const wallets = pick.wallet ? [pick.wallet] : await discoverWallets();
   if (wallets.length === 0) {
     setWalletStatus(
-      'No browser wallet was found. Open this page in a browser with a wallet extension, or load a recovery file below.',
+      location.protocol === 'file:'
+        ? 'No browser wallet was found. This page was opened as a local file, and browsers do not let wallet extensions run on local files unless you allow it. Open the page from its web (IPFS) address, or turn on "Allow access to file URLs" in your wallet extension\'s settings and reload, or load a recovery file below.'
+        : 'No browser wallet was found. Open this page in a browser with a wallet extension, or load a recovery file below.',
     );
     return;
   }
@@ -652,6 +669,7 @@ async function recoverWithWallet(
     );
     walletButton.textContent = 'Scanning…';
     const root = deriveRecoveryRoot(signature);
+    recoveryRoot = root;
     const result = await scanWalletSwaps({
       root,
       owner,
@@ -721,6 +739,261 @@ async function recoverWithWallet(
   }
 }
 
+// ---- Recover from your Bitcoin Cash wallet: find the locks it made that were never paid out ----
+
+const bchStatus = h('p', { class: 'status', role: 'status' });
+const bchPairingBox = h('div', { class: 'pairing' });
+const bchResults = h('div', { 'data-testid': 'bch-wallet-results' });
+const bchAddresses = h('textarea', {
+  id: 'bch-addresses',
+  rows: '3',
+  placeholder: 'bitcoincash:… one address per line',
+  'aria-label': 'Bitcoin Cash addresses',
+});
+const bchConnect = h(
+  'button',
+  { type: 'button', class: 'outline', onclick: () => void scanByWallet() },
+  'Connect with WizardConnect',
+);
+const bchPasteScan = h(
+  'button',
+  { type: 'button', class: 'outline', onclick: () => void scanByPaste() },
+  'Scan these addresses',
+);
+
+let pairing: WizardPairing | null = null;
+/** Goes up whenever the section is cleared, so a stale scan never writes into it. */
+let bchRun = 0;
+
+async function resetBch() {
+  bchRun += 1;
+  const open = pairing;
+  pairing = null;
+  bchPairingBox.replaceChildren();
+  bchResults.replaceChildren();
+  bchStatus.textContent = '';
+  bchConnect.removeAttribute('disabled');
+  bchPasteScan.removeAttribute('disabled');
+  await open?.disconnect();
+}
+
+function needsKey(): Hex32 | null {
+  if (!recoveryRoot) {
+    bchStatus.textContent =
+      'Press "Recover with wallet" above first. The same signature finds your Bitcoin Cash locks.';
+  }
+  return recoveryRoot;
+}
+
+function bchUrls(): readonly string[] {
+  const own = bchServer.value.trim();
+  return own ? [own] : FULCRUM_URLS.mainnet;
+}
+
+async function runBchScan(
+  run: number,
+  root: Hex32,
+  addresses: (source: BchSource) => Promise<string[]>,
+) {
+  const say = (text: string) => {
+    if (run === bchRun) bchStatus.textContent = text;
+  };
+  bchConnect.setAttribute('disabled', 'true');
+  bchPasteScan.setAttribute('disabled', 'true');
+  let source: Awaited<ReturnType<typeof connectBchSource>> | null = null;
+  try {
+    source = await connectBchSource(bchUrls());
+    const bytecodes = await addresses(source);
+    if (bytecodes.length === 0) {
+      say('None of these addresses has any history.');
+      return;
+    }
+    const result = await scanBchLocks({
+      root,
+      bytecodes,
+      source,
+      onProgress: say,
+    });
+    if (run !== bchRun) return;
+    showBchLocks(result.locks);
+    const more = result.truncated
+      ? ' Only the newest transactions were read: paste just the address the swap was paid from to look further.'
+      : '';
+    say(
+      result.locks.length === 0
+        ? `No Ferry locks made with this recovery key were found on ${bytecodes.length} address(es).${more}`
+        : `Checked ${bytecodes.length} address(es).${more}`,
+    );
+  } catch (error) {
+    say(error instanceof Error ? error.message : String(error));
+  } finally {
+    source?.close();
+    if (run === bchRun) {
+      bchConnect.removeAttribute('disabled');
+      bchPasteScan.removeAttribute('disabled');
+    }
+  }
+}
+
+async function scanByPaste() {
+  await resetBch();
+  const root = needsKey();
+  if (!root) return;
+  const { bytecodes, invalid } = parseAddressList(bchAddresses.value);
+  if (invalid.length > 0 || bytecodes.length === 0) {
+    bchStatus.textContent =
+      invalid.length > 0
+        ? `Not Bitcoin Cash mainnet addresses: ${invalid.join(', ')}`
+        : 'Paste at least one Bitcoin Cash address.';
+    return;
+  }
+  await runBchScan(bchRun, root, async () => bytecodes);
+}
+
+async function scanByWallet() {
+  await resetBch();
+  const root = needsKey();
+  if (!root) return;
+  const run = bchRun;
+  bchConnect.setAttribute('disabled', 'true');
+  try {
+    const current = startWizardPairing();
+    pairing = current;
+    bchPairingBox.replaceChildren(
+      h('img', {
+        class: 'qr',
+        src: current.qrImage,
+        alt: 'WizardConnect pairing code',
+      }),
+      h(
+        'div',
+        {},
+        h(
+          'p',
+          { class: 'muted' },
+          'Scan this code with your Bitcoin Cash wallet (Paytaca or Selene). This page only reads the wallet addresses and never asks it to sign.',
+        ),
+        copyButton('Copy pairing link', current.uri),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary',
+            onclick: () => void resetBch(),
+          },
+          'Cancel',
+        ),
+      ),
+    );
+    bchStatus.textContent = 'Waiting for your wallet…';
+    const wallet = await current.ready;
+    if (run !== bchRun) return;
+    bchPairingBox.replaceChildren();
+    await runBchScan(run, root, async (source) => {
+      const used = await walkWalletAddresses(
+        wallet.getPubkey,
+        source,
+        (checked) => {
+          if (run === bchRun)
+            bchStatus.textContent = `Checking ${wallet.walletName}'s addresses (${checked})…`;
+        },
+      );
+      // The addresses are all this page needs: disconnect, so nothing stays paired.
+      await current.disconnect();
+      return used;
+    });
+  } catch (error) {
+    if (run === bchRun) {
+      bchPairingBox.replaceChildren();
+      bchStatus.textContent =
+        error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    if (run === bchRun) {
+      await pairing?.disconnect();
+      pairing = null;
+      bchConnect.removeAttribute('disabled');
+    }
+  }
+}
+
+function bchLockRow(lock: ScannedLock): HTMLElement {
+  const amount = `${(Number(lock.swap.terms.tokenAmount) / 100).toFixed(2)} ${lock.swap.terms.token}`;
+  const height = lock.swap.terms.refundHeight.toLocaleString('en-US');
+  const result = h('span', { class: 'status' });
+  const cells: Child[] = [
+    h(
+      'div',
+      { class: 'row-head' },
+      h('span', { class: 'row-name' }, `Bitcoin Cash · ${amount}`),
+      h(
+        'span',
+        { class: 'row-state' },
+        lock.state === 'waiting'
+          ? `Refund at block ${height} (now ${lock.tipHeight.toLocaleString('en-US')})`
+          : 'Refund is available',
+      ),
+    ),
+  ];
+  const refund = lock.refund;
+  if (refund) {
+    cells.push(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'pill small',
+          onclick: async () => {
+            result.textContent = 'Sending…';
+            try {
+              const txid = await broadcastBchTx(
+                'mainnet',
+                refund.txHex,
+                bchServer.value.trim() || undefined,
+              );
+              result.textContent = `Sent. Transaction id: ${txid}`;
+            } catch (error) {
+              result.textContent =
+                error instanceof Error ? error.message : String(error);
+            }
+          },
+        },
+        'Send the refund (no signature needed)',
+      ),
+      result,
+      h(
+        'details',
+        {},
+        h('summary', {}, 'Send it yourself'),
+        h('pre', { class: 'wrap' }, refund.txHex),
+        copyButton('Copy transaction', refund.txHex),
+      ),
+    );
+  } else if (lock.problem) {
+    cells.push(note(`The refund could not be built. ${lock.problem}`, 'bad'));
+  }
+  return h('li', { class: 'row' }, ...cells);
+}
+
+function showBchLocks(locks: ScannedLock[]) {
+  if (locks.length === 0) return;
+  const open = locks.filter((lock) => lock.state !== 'finished');
+  bchResults.replaceChildren(
+    open.length > 0
+      ? h(
+          'div',
+          {},
+          h('h4', {}, `Bitcoin Cash locks still open (${open.length})`),
+          h('ul', { class: 'rows' }, ...open.map(bchLockRow)),
+        )
+      : h(
+          'p',
+          { class: 'status ok' },
+          `Nothing to recover: all ${locks.length} Bitcoin Cash lock(s) found are finished.`,
+        ),
+  );
+}
+
 const DOCS = 'https://ferry.incepture.dev/docs/recovery';
 
 root.append(
@@ -767,6 +1040,27 @@ root.append(
     walletStatus,
     walletChooser,
     walletResults,
+    h(
+      'div',
+      { class: 'bch-part', 'data-testid': 'recover-from-bch' },
+      h('h3', {}, 'Recover from your Bitcoin Cash wallet'),
+      h(
+        'p',
+        { class: 'muted' },
+        'Finds Ferry locks your Bitcoin Cash wallet made that were never paid out, and refunds them after their refund height. It uses the signature from "Recover with wallet" above. Connect the wallet so the page reads its addresses itself, or paste the addresses the swaps were paid from.',
+      ),
+      bchConnect,
+      bchPairingBox,
+      h(
+        'label',
+        { class: 'paste-label', for: 'bch-addresses' },
+        'Or paste Bitcoin Cash addresses:',
+      ),
+      bchAddresses,
+      bchPasteScan,
+      bchStatus,
+      bchResults,
+    ),
   ),
   h(
     'section',

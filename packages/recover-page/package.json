@@ -18,6 +18,9 @@
     "@ferry/htlc-bch": "workspace:*",
     "@ferry/htlc-evm": "workspace:*",
     "@ferry/recover-cli": "workspace:*",
+    "@wizardconnect/core": "0.2.5",
+    "@wizardconnect/dapp": "0.2.2",
+    "qrcode-generator": "1.5.2",
     "viem": "2.57.10"
   },
   "devDependencies": {

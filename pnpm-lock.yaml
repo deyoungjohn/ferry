@@ -420,6 +420,15 @@ importers:
       '@ferry/recover-cli':
         specifier: workspace:*
         version: link:../recover-cli
+      '@wizardconnect/core':
+        specifier: 0.2.5
+        version: 0.2.5(typescript@5.9.3)
+      '@wizardconnect/dapp':
+        specifier: 0.2.2
+        version: 0.2.2(typescript@5.9.3)
+      qrcode-generator:
+        specifier: 1.5.2
+        version: 1.5.2
       viem:
         specifier: 2.57.10
         version: 2.57.10(typescript@5.9.3)(zod@4.6.7)

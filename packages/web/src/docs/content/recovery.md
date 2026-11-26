@@ -26,9 +26,13 @@ pnpm --filter @ferry/recover-cli build
 node packages/recover-cli/dist/cli.js ferry-<orderId>.json --rpc <evm-rpc-url>
 ```
 
+**Bitcoin Cash locks.** After that signature, the page can also find locks your Bitcoin Cash wallet made that were never paid out, and refund them after their refund height. Connect the wallet with WizardConnect so the page reads its addresses itself (it never asks the wallet to sign), or paste the addresses the swaps were paid from. A refund needs no signature.
+
+**Opened as a local file?** Browsers do not let wallet extensions run on local files unless you allow it. Use the page's web (IPFS) address, or turn on "Allow access to file URLs" for your wallet extension. Loading a recovery file works either way.
+
 ### Check your copy
 
-The page is identical in every build, so you can check any copy you were given, from a website, a download or an IPFS gateway. Its SHA-256 is `66a00384612c6441ba861a393fd4571e4294fe5f82b693d477aeb1681fe8ffc2`, and its IPFS content address (CIDv1, default chunking) is `bafybeiajzhjyghra3x4m6bq6bbjxgpjpwjlgegu5bya6bmizoyrbwtp5iu`. To check it, run `sha256sum recover.html`. To rebuild it yourself, run `pnpm --filter @ferry/recover-page check`, which fails if the file in the repository differs from a fresh build. The page only reads public chain servers, so it works from any address, including an IPFS gateway.
+The page is identical in every build, so you can check any copy you were given, from a website, a download or an IPFS gateway. Its SHA-256 is `e0086444e2564f408e666ac39a5605972903adab5dc3b41dd400b0cf550db6f6`, and its IPFS content address (CIDv1, default chunking) is `bafybeifzaucm6hrxgxdyzog6xn6t4xp2z2qnd6brlzfojloba2z3lxdi4u`. To check it, run `sha256sum recover.html`. To rebuild it yourself, run `pnpm --filter @ferry/recover-page check`, which fails if the file in the repository differs from a fresh build. The page only reads public chain servers, so it works from any address, including an IPFS gateway.
 
 ## What can and cannot go wrong
 

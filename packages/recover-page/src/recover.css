@@ -341,3 +341,42 @@ details.servers {
 .card.wallet button.secondary {
   margin-top: 8px;
 }
+
+.bch-part {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--lime) 20%, transparent);
+}
+h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+button.outline {
+  background: transparent;
+  color: var(--lime);
+  border: 1px solid color-mix(in srgb, var(--lime) 40%, transparent);
+  padding: 10px 22px;
+}
+.bch-part textarea {
+  min-height: 80px;
+}
+.pairing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+}
+.pairing:empty {
+  display: none;
+}
+.pairing > div {
+  flex: 1 1 260px;
+}
+.qr {
+  width: 232px;
+  height: 232px;
+  background: #fff;
+  border-radius: 12px;
+  image-rendering: pixelated;
+}
