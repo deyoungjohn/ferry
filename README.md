@@ -1,12 +1,11 @@
 # Ferry
 
+> **Status: Sunset (December 2026).** Ferry is no longer operated live (`ferry.incepture.dev` and the solver have been shut down) and this repository is archived as a reference for the BCH BLAZE 2026 build. The on-chain contracts are ownerless and immutable; anyone needing to recover an older swap can still use the standalone [`recover.html`](recover.html) file locally without a server.
+
 **Move stablecoins in and out of Bitcoin Cash.** Ferry swaps USDC, USDT and USDG on six EVM chains for PUSD and MUSD on Bitcoin Cash, and back, with atomic swaps: either both sides happen or your money comes back. Nothing is wrapped, minted or held by a custodian. It also does pay links (get paid in PUSD by anyone holding dollars on six chains) and send links (send PUSD to someone who only has an EVM wallet), and every swap can be recovered with your wallet on any device.
 
-- **Live app:** <https://ferry.incepture.dev>
-- **Documentation:** <https://ferry.incepture.dev/docs>
 - **Built for:** BCH BLAZE 2026
-
-> Ferry is live on mainnet with capped swap sizes ($1 to $50). It has not had an external security audit. See [Known limitations](https://ferry.incepture.dev/docs/limitations).
+- **Standalone recovery:** [`recover.html`](recover.html) (works offline/locally with no server)
 
 ## Before your first swap: the recovery signature
 
